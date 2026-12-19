@@ -1,0 +1,5 @@
+-keepattributes *Annotation*, InnerClasses
+-keep,includedescriptorclasses class com.calc3d.app.**$$serializer { *; }
+-keepclassmembers class com.calc3d.app.** { *** Companion; }
+-keepclasseswithmembers class com.calc3d.app.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep class com.calc3d.app.data.** { *; }

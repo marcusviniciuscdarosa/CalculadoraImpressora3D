@@ -1,0 +1,87 @@
+package com.calc3d.app.util
+
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+val PtBr: Locale = Locale("pt", "BR")
+private val money = NumberFormat.getCurrencyInstance(PtBr)
+private val dateFmt = SimpleDateFormat("dd/MM/yyyy", PtBr)
+private val dateTimeFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", PtBr)
+
+fun Double.brl(): String = money.format(this).replace('\u00A0', ' ')
+fun Double.pct(decimals: Int = 0): String = String.format(PtBr, "%.${decimals}f%%", this * 100)
+fun Double.num(decimals: Int = 2): String = String.format(PtBr, "%.${decimals}f", this)
+fun Double.trimNum(): String {
+    if (this == 0.0) return ""
+    val s = String.format(PtBr, "%.2f", this).trimEnd('0').trimEnd(',')
+    return s
+}
+fun Long.date(): String = dateFmt.format(Date(this))
+fun Long.dateTime(): String = dateTimeFmt.format(Date(this))
+
+/** Converte texto digitado (vírgula ou ponto) em número. */
+fun String.toNum(): Double? {
+    val t = trim().replace(" ", "")
+    if (t.isEmpty()) return null
+    val norm = if (t.contains(',')) t.replace(".", "").replace(',', '.') else t
+    return norm.toDoubleOrNull()
+}
+
+/**
+ * Aceita "2,5", "2.5", "2:35", "2h35", "2h 35m", "35m", "155min" e devolve horas.
+ */
+fun parseHours(text: String): Double? {
+    val t = text.trim().lowercase(PtBr).replace(" ", "")
+    if (t.isEmpty()) return null
+    Regex("^(\\d+):(\\d{1,2})$").find(t)?.let { m ->
+        return m.groupValues[1].toDouble() + m.groupValues[2].toDouble() / 60
+    }
+    Regex("^(?:(\\d+)d)?(?:(\\d+)h)?(?:(\\d+)(?:m|min))?(?:(\\d+)s)?$").find(t)?.let { m ->
+        val (d, h, mi, s) = m.destructured
+        if (d.isNotEmpty() || h.isNotEmpty() || mi.isNotEmpty() || s.isNotEmpty()) {
+            return (d.toDoubleOrNull() ?: 0.0) * 24 + (h.toDoubleOrNull() ?: 0.0) +
+                (mi.toDoubleOrNull() ?: 0.0) / 60 + (s.toDoubleOrNull() ?: 0.0) / 3600
+        }
+    }
+    Regex("^(\\d+)h(\\d{1,2})$").find(t)?.let { m ->
+        return m.groupValues[1].toDouble() + m.groupValues[2].toDouble() / 60
+    }
+    return t.toNum()
+}
+
+fun Double.hoursLabel(): String {
+    val totalMin = (this * 60).roundToInt()
+    val h = totalMin / 60; val m = totalMin % 60
+    return when {
+        h == 0 -> "${m}min"
+        m == 0 -> "${h}h"
+        else -> "${h}h${m.toString().padStart(2, '0')}"
+    }
+}
+
+fun extractUrl(text: String?): String? =
+    text?.let { Regex("https?://[^\\s]+").find(it)?.value?.trimEnd('.', ',', ')') }
+
+fun isMakerWorld(url: String) = url.contains("makerworld", ignoreCase = true)
+
+/** Só os dígitos de um telefone brasileiro (DDD + número), sem o 55 do país. */
+fun phoneDigitsBR(text: String): String {
+    var d = text.filter(Char::isDigit)
+    if (d.length > 11 && d.startsWith("55")) d = d.drop(2)
+    return d.take(11)
+}
+
+/** Formata como (51) 99999-9999 ou (51) 3333-4444 enquanto digita. */
+fun formatPhoneBR(text: String): String {
+    val d = phoneDigitsBR(text)
+    return when {
+        d.isEmpty() -> ""
+        d.length <= 2 -> "($d"
+        d.length <= 6 -> "(${d.take(2)}) ${d.drop(2)}"
+        d.length <= 10 -> "(${d.take(2)}) ${d.substring(2, 6)}-${d.drop(6)}"
+        else -> "(${d.take(2)}) ${d.substring(2, 7)}-${d.drop(7)}"
+    }
+}

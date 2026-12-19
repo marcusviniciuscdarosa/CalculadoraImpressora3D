@@ -1,0 +1,302 @@
+[
+ {
+  "id": 30,
+  "date": "2026-12-13T10:25:38",
+  "type": "Unitária",
+  "name": "Porta Cuia Onix",
+  "description": "",
+  "qty": 1,
+  "unitCost": 41.46,
+  "unitPrice": 82.91
+ },
+ {
+  "id": 29,
+  "date": "2026-12-11T11:00:53",
+  "type": "Bandeja",
+  "name": "Chaveiro Black Team JiuJitsu",
+  "description": "9pcs",
+  "qty": 9,
+  "unitCost": 1.47,
+  "unitPrice": 2.57
+ },
+ {
+  "id": 28,
+  "date": "2026-12-08T13:26:37",
+  "type": "Unitária",
+  "name": "F-16C",
+  "description": "",
+  "qty": 1,
+  "unitCost": 69.94,
+  "unitPrice": 139.87
+ },
+ {
+  "id": 27,
+  "date": "2026-12-06T17:56:40",
+  "type": "Bandeja",
+  "name": "jesus sentado",
+  "description": "4 pcs",
+  "qty": 4,
+  "unitCost": 4.73,
+  "unitPrice": 9.46
+ },
+ {
+  "id": 26,
+  "date": "2026-12-05T20:37:49",
+  "type": "Unitária",
+  "name": "Pineiro trico",
+  "description": "",
+  "qty": 1,
+  "unitCost": 7.22,
+  "unitPrice": 14.43
+ },
+ {
+  "id": 25,
+  "date": "2026-12-05T20:09:16",
+  "type": "Unitária",
+  "name": "Pineiro trico",
+  "description": "",
+  "qty": 1,
+  "unitCost": 7.22,
+  "unitPrice": 14.43
+ },
+ {
+  "id": 24,
+  "date": "2026-12-04T12:01:16",
+  "type": "Unitária",
+  "name": "Vila de natal",
+  "description": "https://makerworld.com/en/models/3689311-xxl-windowsill-winter-village-for-led-tealights#profileId-4266666",
+  "qty": 1,
+  "unitCost": 80.97,
+  "unitPrice": 161.94
+ },
+ {
+  "id": 23,
+  "date": "2026-12-04T11:57:15",
+  "type": "Unitária",
+  "name": "Papai noel - Mini bowl panetone",
+  "description": "cena de natal",
+  "qty": 1,
+  "unitCost": 12.15,
+  "unitPrice": 24.29
+ },
+ {
+  "id": 22,
+  "date": "2026-12-04T10:31:05",
+  "type": "Unitária",
+  "name": "bandeja natal",
+  "description": "cena de natal",
+  "qty": 1,
+  "unitCost": 6.91,
+  "unitPrice": 10.36
+ },
+ {
+  "id": 21,
+  "date": "2026-12-04T09:43:38",
+  "type": "Unitária",
+  "name": "rena trico",
+  "description": "",
+  "qty": 1,
+  "unitCost": 5.5,
+  "unitPrice": 9.9
+ },
+ {
+  "id": 20,
+  "date": "2026-12-04T09:41:18",
+  "type": "Unitária",
+  "name": "papai noel trico",
+  "description": "",
+  "qty": 1,
+  "unitCost": 5.5,
+  "unitPrice": 9.9
+ },
+ {
+  "id": 19,
+  "date": "2026-12-03T16:37:16",
+  "type": "Unitária",
+  "name": "papai noel bandeja",
+  "description": "",
+  "qty": 1,
+  "unitCost": 31.98,
+  "unitPrice": 57.56
+ },
+ {
+  "id": 18,
+  "date": "2026-12-03T16:36:25",
+  "type": "Unitária",
+  "name": "papai noel bandeja",
+  "description": "",
+  "qty": 1,
+  "unitCost": 31.98,
+  "unitPrice": 57.56
+ },
+ {
+  "id": 17,
+  "date": "2026-11-27T18:12:20",
+  "type": "Unitária",
+  "name": "arvore nomes",
+  "description": "aline, joana,sandy e marcus",
+  "qty": 1,
+  "unitCost": 12.54,
+  "unitPrice": 22.58
+ },
+ {
+  "id": 16,
+  "date": "2026-11-26T23:11:14",
+  "type": "Unitária",
+  "name": "chaveiro articulado",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 1.75,
+  "unitPrice": 3.5
+ },
+ {
+  "id": 15,
+  "date": "2026-11-26T20:48:36",
+  "type": "Unitária",
+  "name": "Arvore 4 nomes",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 13.48,
+  "unitPrice": 23.59
+ },
+ {
+  "id": 14,
+  "date": "2026-11-26T20:44:46",
+  "type": "Unitária",
+  "name": "Arvore 3 nomes",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 12.54,
+  "unitPrice": 21.94
+ },
+ {
+  "id": 13,
+  "date": "2026-11-26T20:43:22",
+  "type": "Unitária",
+  "name": "Arvore 16 nomes",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 35.23,
+  "unitPrice": 61.66
+ },
+ {
+  "id": 12,
+  "date": "2026-11-26T20:42:06",
+  "type": "Unitária",
+  "name": "Arvore 2 nomes",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 9.91,
+  "unitPrice": 17.34
+ },
+ {
+  "id": 11,
+  "date": "2026-11-26T18:24:29",
+  "type": "Unitária",
+  "name": "chao casa",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 14.9,
+  "unitPrice": 29.8
+ },
+ {
+  "id": 10,
+  "date": "2026-11-26T12:22:31",
+  "type": "Unitária",
+  "name": "BASE CASAS",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 23.65,
+  "unitPrice": 47.31
+ },
+ {
+  "id": 9,
+  "date": "2026-11-25T18:11:49",
+  "type": "Bandeja",
+  "name": "Rena verde-marrom",
+  "description": "3pcs",
+  "qty": 3,
+  "unitCost": 7.82,
+  "unitPrice": 15.63
+ },
+ {
+  "id": 8,
+  "date": "2026-11-25T18:09:36",
+  "type": "Unitária",
+  "name": "Rena verde-marrom",
+  "description": "mini",
+  "qty": 1,
+  "unitCost": 16.58,
+  "unitPrice": 33.17
+ },
+ {
+  "id": 7,
+  "date": "2026-11-25T09:23:22",
+  "type": "Unitária",
+  "name": "Metalhaus",
+  "description": "chaveiro",
+  "qty": 1,
+  "unitCost": 0.66,
+  "unitPrice": 1.32
+ },
+ {
+  "id": 6,
+  "date": "2026-11-25T09:23:15",
+  "type": "Bandeja",
+  "name": "Metalhaus chaveiro",
+  "description": "20 pcs",
+  "qty": 20,
+  "unitCost": 0.47,
+  "unitPrice": 1.5
+ },
+ {
+  "id": 5,
+  "date": "2026-11-22T21:27:11",
+  "type": "Bandeja",
+  "name": "Papai noel no saco",
+  "description": "",
+  "qty": 3,
+  "unitCost": 10.9,
+  "unitPrice": 21.79
+ },
+ {
+  "id": 4,
+  "date": "2026-11-21T08:11:38",
+  "type": "Bandeja",
+  "name": "Chaveiro — Nike Shock 54pc - miniatura",
+  "description": "",
+  "qty": 5,
+  "unitCost": 3.31,
+  "unitPrice": 9.92
+ },
+ {
+  "id": 3,
+  "date": "2026-11-20T17:25:37",
+  "type": "Bandeja",
+  "name": "Chaveiro — Nike Jorrdan 14pc - Lamina",
+  "description": "Air force 1",
+  "qty": 14,
+  "unitCost": 1.85,
+  "unitPrice": 5.54
+ },
+ {
+  "id": 2,
+  "date": "2026-11-20T11:00:02",
+  "type": "Bandeja",
+  "name": "Chaveiro — bandeja 5 un.",
+  "description": "Air force 1",
+  "qty": 5,
+  "unitCost": 1.82,
+  "unitPrice": 3.63
+ },
+ {
+  "id": 1,
+  "date": "2026-11-19T22:54:46",
+  "type": "Unitária",
+  "name": "Quadro Yamal Barcelona",
+  "description": "Exemplo do site: 50 g de PLA, 3 h na Bambu Lab A1 Mini, margem 100%.",
+  "qty": 1,
+  "unitCost": 11.61,
+  "unitPrice": 23.23
+ }
+]

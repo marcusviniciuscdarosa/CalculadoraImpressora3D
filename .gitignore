@@ -1,0 +1,24 @@
+# build / IDE
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# máquina local
+local.properties
+
+# chave de assinatura do app (NUNCA versionar)
+*.keystore
+*.jks
+keystore.properties
+
+# APK gerado
+*.apk
+*.aab
+
+# dados pessoais (backups e compras) — ficam no Google Drive
+/calc3d-*.json

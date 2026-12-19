@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- bico extrusor -->
+    <path android:fillColor="#FFFFFF" android:pathData="M38,30h32v14H38z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M44,44h20l-6,10h-8z" />
+    <!-- filamento depositado em camadas -->
+    <path android:fillColor="#FFE0B2" android:pathData="M30,62h48v6H30z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M30,70h48v6H30z" />
+    <path android:fillColor="#FFE0B2" android:pathData="M30,78h48v6H30z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M52,54h4v8h-4z" />
+</vector>

@@ -1,0 +1,606 @@
+package com.calc3d.app.ui.portfolio
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AddShoppingCart
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.calc3d.app.data.Project
+import com.calc3d.app.ui.MainViewModel
+import com.calc3d.app.ui.calc.AddToQuoteDialog
+import com.calc3d.app.ui.calc.ProjectMetaFields
+import com.calc3d.app.ui.components.EmptyState
+import com.calc3d.app.ui.components.Pill
+import com.calc3d.app.ui.components.ProjectImage
+import com.calc3d.app.ui.components.StatLine
+import com.calc3d.app.util.brl
+import com.calc3d.app.util.date
+import com.calc3d.app.util.hoursLabel
+import com.calc3d.app.util.pct
+import com.calc3d.app.util.trimNum
+import java.text.Normalizer
+
+private fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+
+/**
+ * Portfólio (ou o conteúdo de uma coleção, se collectionId != null).
+ * Grade de 6 colunas: coleção ocupa 3 (2 por linha), projeto ocupa 2 (3 por linha).
+ */
+@Composable
+fun PortfolioScreen(
+    vm: MainViewModel, contentPadding: PaddingValues, onOpenProject: (Long) -> Unit,
+    onOpenCollection: (Long) -> Unit = {}, collectionId: Long? = null, onCollectionDeleted: () -> Unit = {},
+) {
+    val projects by vm.projects.collectAsState()
+    val collections by vm.collections.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(0) } // 0 todos, 1 unitária, 2 bandeja, 3 com link
+    var renaming by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val q = norm(query.trim())
+    val searching = q.isNotEmpty() || filter != 0
+    val colIds = collections.map { it.id }.toSet()
+    val current = collectionId?.let { id -> collections.firstOrNull { it.id == id } }
+    val pool = when {
+        collectionId != null -> projects.filter { it.collectionId == collectionId }
+        searching -> projects                                     // busca: procura em tudo
+        else -> projects.filter { it.collectionId == 0L || it.collectionId !in colIds } // raiz: fora de coleções
+    }
+    val shown = pool.filter { p ->
+        (q.isEmpty() || norm(p.name + " " + p.description + " " + p.tags).contains(q)) &&
+            when (filter) { 1 -> !p.isTray; 2 -> p.isTray; 3 -> p.makerWorldUrl.isNotBlank(); else -> true }
+    }.sortedBy { norm(it.name) }
+    val shownCollections = if (collectionId != null) emptyList()
+        else collections.filter { filter == 0 && (q.isEmpty() || norm(it.description).contains(q)) }.sortedBy { norm(it.description) }
+    val byCollection = projects.groupBy { it.collectionId }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(6),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 88.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (current != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.primary)
+                    Text("  ${current.description}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { renaming = true }) { Icon(Icons.Outlined.Edit, "Renomear coleção") }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Excluir coleção") }
+                }
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(if (current != null) "Buscar nesta coleção" else "Buscar no portfólio") }, singleLine = true,
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, null) } },
+                    shape = RoundedCornerShape(28.dp),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val labels = listOf("Todos (${pool.size})", "Peça única", "Bandeja", "Com link MakerWorld")
+                    items(labels.size) { i -> FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text(labels[i]) }) }
+                }
+            }
+        }
+        items(shownCollections, key = { "c" + it.id }, span = { GridItemSpan(3) }) { c ->
+            CollectionTile(c, byCollection[c.id].orEmpty()) { onOpenCollection(c.id) }
+        }
+        if (shown.isEmpty() && shownCollections.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            EmptyState(Icons.Outlined.PhotoLibrary,
+                if (pool.isEmpty() && !searching) (if (current != null) "Coleção vazia" else "Portfólio vazio") else "Nada encontrado",
+                if (pool.isEmpty() && !searching) "Toque em + Novo para adicionar um projeto." else "Tente outro termo de busca.")
+        }
+        items(shown, key = { it.id }, span = { GridItemSpan(2) }) { p -> ProjectCard(p) { onOpenProject(p.id) } }
+    }
+
+    if (renaming && current != null) CollectionNameDialog(current.description, "Renomear coleção",
+        onSave = { vm.renameCollection(current, it); renaming = false }, onDismiss = { renaming = false })
+    if (confirmDelete && current != null) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Excluir a coleção “${current.description}”?") },
+        text = { Text("Os projetos não são apagados: voltam para o portfólio, fora de coleções.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteCollection(current); onCollectionDeleted() }) { Text("Excluir") } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+    )
+}
+
+/** Capa da coleção: grade 2×2 com os 4 projetos mais recentes; nome e quantidade por cima. */
+@Composable
+private fun CollectionTile(c: com.calc3d.app.data.ProjectCollection, items: List<Project>, onClick: () -> Unit) {
+    val recent = items.sortedByDescending { it.updatedAt }.take(4)
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick)
+        .background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            for (row in 0 until 2) Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                for (col in 0 until 2) {
+                    val p = recent.getOrNull(row * 2 + col)
+                    Box(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                        if (p != null) ProjectImage(p.imageUrl, Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                .padding(start = 8.dp, end = 8.dp, top = 20.dp, bottom = 6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Folder, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(" ${c.description}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("${items.size} projeto(s)", color = Color.White, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+fun CollectionNameDialog(initial: String, title: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(text, { text = it }, label = { Text("Descrição") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onSave(text) }) { Text("Salvar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Seletor de coleção (Nenhuma, coleções em ordem alfabética, Nova coleção…). */
+@Composable
+fun CollectionPicker(vm: MainViewModel, selected: Long, onSelect: (Long) -> Unit) {
+    val collections by vm.collections.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    val label = collections.firstOrNull { it.id == selected }?.description ?: "Nenhuma"
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Outlined.Folder, null, Modifier.size(18.dp)); Text("  Coleção: $label", maxLines = 1)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Nenhuma") }, onClick = { open = false; onSelect(0) })
+            collections.sortedBy { norm(it.description) }.forEach { c ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(c.description) }, onClick = { open = false; onSelect(c.id) },
+                    leadingIcon = { Icon(Icons.Outlined.Folder, null) })
+            }
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Nova coleção…") }, onClick = { open = false; creating = true },
+                leadingIcon = { Icon(Icons.Outlined.Add, null) })
+        }
+    }
+    if (creating) CollectionNameDialog("", "Nova coleção", onSave = { d -> creating = false; vm.createCollection(d) { onSelect(it) } },
+        onDismiss = { creating = false })
+}
+
+@Composable
+private fun ProjectCard(p: Project, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick)) {
+        ProjectImage(p.imageUrl, Modifier.fillMaxSize())
+        // selos pequenos no canto
+        val tags = listOfNotNull(
+            "${p.pieces}pç".takeIf { p.isTray },
+            p.versions().size.takeIf { it > 1 }?.let { "${it}v" },
+        )
+        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White,
+            modifier = Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(50))
+                .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 1.dp))
+        // nome e preço sobre um degradê, para ler em cima de qualquer foto
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
+                .padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 4.dp),
+        ) {
+            Text(p.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.unitPrice.brl(), color = Color.White, fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun ProjectDetailScreen(
+    vm: MainViewModel, projectId: Long, contentPadding: PaddingValues,
+    onEditInCalc: () -> Unit, onDeleted: () -> Unit, onOpenQuote: (Long) -> Unit,
+) {
+    val projects by vm.projects.collectAsState()
+    val quotes by vm.quotes.collectAsState()
+    val p = projects.firstOrNull { it.id == projectId } ?: return
+    val ctx = LocalContext.current
+    var editMeta by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var addQuote by remember { mutableStateOf(false) }
+    var manageVersions by remember { mutableStateOf(false) }
+    var registering by remember { mutableStateOf(false) }
+    var fetched by remember { mutableStateOf<com.calc3d.app.util.WebMeta?>(null) }
+    val input = p.input()
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding)) {
+        ProjectImage(p.imageUrl, Modifier.fillMaxWidth().aspectRatio(1.3f))
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(p.name, style = MaterialTheme.typography.headlineMedium)
+            if (p.description.isNotBlank()) Text(p.description, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill(if (p.isTray) "Bandeja • ${p.pieces} peças" else "Peça única")
+                Pill("Atualizado ${p.updatedAt.date()}")
+                if (p.imported) Pill("Importado da planilha")
+            }
+            VersionSelector(vm, p, onManage = { manageVersions = true })
+            CollectionPicker(vm, p.collectionId) { vm.setProjectCollection(p, it) }
+            if (p.makerWorldUrl.isNotBlank()) OutlinedButton(
+                onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.makerWorldUrl))) } },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null); Text("  Abrir no MakerWorld") }
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Row(Modifier.padding(16.dp).fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Preço por peça", style = MaterialTheme.typography.labelMedium)
+                        Text(p.unitPrice.brl(), style = MaterialTheme.typography.headlineMedium)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Custo ${p.unitCost.brl()}", style = MaterialTheme.typography.titleSmall)
+                        val profit = p.unitPrice - p.unitCost
+                        Text("Lucro ${profit.brl()}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (p.unitCost > 0) Text("margem ${(profit / p.unitCost).pct()}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (p.grams > 0 || p.hours > 0) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.padding(16.dp)) {
+                    StatLine(if (p.isTray) "Plástico da bandeja" else "Plástico", "${p.grams.trimNum()} g")
+                    StatLine(if (p.isTray) "Tempo da bandeja" else "Tempo", p.hours.hoursLabel())
+                    input?.filaments?.forEach { f ->
+                        StatLine("  ${f.label}", if (f.grams > 0) "${f.grams.trimNum()} g" else "${f.pricePerKg.brl()}/kg")
+                    }
+                    if (p.isTray && p.pieces > 0) StatLine("Preço da bandeja toda", (p.unitPrice * p.pieces).brl(), strong = true)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { vm.loadProject(p); onEditInCalc() }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Calculate, null); Text(" Recalcular")
+                }
+                FilledTonalButton(onClick = { addQuote = true }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.AddShoppingCart, null); Text(" Orçamento")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { editMeta = true }, modifier = Modifier.weight(1f)) { Icon(Icons.Outlined.Edit, null); Text(" Editar") }
+                OutlinedButton(onClick = { vm.loadProject(p, asCopy = true); onEditInCalc() }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.ContentCopy, null); Text(" Duplicar")
+                }
+            }
+            if (input != null) OutlinedButton(onClick = { registering = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Print, null); Text("  Registrar impressão (baixa no estoque)")
+            }
+            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error)
+                Text("  Excluir projeto", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+
+    if (editMeta) {
+        var name by remember { mutableStateOf(p.name) }
+        var desc by remember { mutableStateOf(p.description) }
+        var url by remember { mutableStateOf(p.makerWorldUrl) }
+        var img by remember { mutableStateOf(p.imageUrl) }
+        AlertDialog(
+            onDismissRequest = { editMeta = false },
+            title = { Text("Editar projeto") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                ProjectMetaFields(name, { name = it }, desc, { desc = it }, url, { url = it }, img, { img = it })
+            } },
+            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
+                vm.updateProject(p.copy(name = name.trim(), description = desc.trim(), makerWorldUrl = url.trim(), imageUrl = img))
+                editMeta = false
+            }) { Text("Salvar") } },
+            dismissButton = { TextButton(onClick = { editMeta = false }) { Text("Cancelar") } },
+        )
+    }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Excluir “${p.name}”?") },
+        text = { Text("O projeto sai do portfólio. Orçamentos que já usam esta peça não mudam.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteProject(p); onDeleted() }) { Text("Excluir") } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+    )
+    if (registering) com.calc3d.app.ui.settings.RegisterPrintDialog(vm, p.name,
+        onConfirm = { printer, times -> vm.registerPrint(p, printer, times) }, onDismiss = { registering = false })
+    if (manageVersions) {
+        if (p.makerWorldUrl.isBlank()) {
+            AlertDialog(onDismissRequest = { manageVersions = false }, title = { Text("Sem link do MakerWorld") },
+                text = { Text("Edite o projeto e informe a URL do MakerWorld para buscar as versões.") },
+                confirmButton = { TextButton(onClick = { manageVersions = false; editMeta = true }) { Text("Editar") } })
+        } else if (fetched == null) {
+            com.calc3d.app.util.MakerWorldFetchDialog(p.makerWorldUrl, onResult = { m -> fetched = m }, onDismiss = { manageVersions = false })
+        } else {
+            val m = fetched!!
+            val existing = p.versions().map { it.id }.toSet()
+            var checked by remember { mutableStateOf(existing.ifEmpty { setOfNotNull(m.linkedVersionId ?: m.versions.firstOrNull()?.id) }) }
+            AlertDialog(
+                onDismissRequest = { manageVersions = false; fetched = null },
+                title = { Text("Versões de “${p.name}”") },
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (m.versions.isEmpty()) Text("O MakerWorld não mostrou versões para este projeto.")
+                    else com.calc3d.app.ui.calc.VersionChecklist(m.versions, checked,
+                        { id -> checked = if (id in checked) checked - id else checked + id },
+                        priceOf = { v -> vm.versionResult(p.input(), v).unitPrice })
+                } },
+                confirmButton = { TextButton(onClick = {
+                    vm.setProjectVersions(p, m.versions.filter { it.id in checked }, m.linkedVersionId)
+                    manageVersions = false; fetched = null
+                }) { Text("Salvar") } },
+                dismissButton = { TextButton(onClick = { manageVersions = false; fetched = null }) { Text("Cancelar") } },
+            )
+        }
+    }
+    if (addQuote) AddToQuoteDialog(quotes, onPick = { qid, client ->
+        addQuote = false
+        vm.addItemToQuote(qid, client, vm.projectAsQuoteItem(p)) { onOpenQuote(it) }
+    }, onDismiss = { addQuote = false })
+}
+
+/** Link recebido via Compartilhar (MakerWorld app/navegador): busca nome, imagem e versões sozinho. */
+@Composable
+fun SharedLinkDialog(vm: MainViewModel, url: String, onCalculate: () -> Unit, onSaved: (Long) -> Unit) =
+    NewProjectDialog(vm, url, 0, onDismiss = { vm.onSharedUrl(null) }, onCalculate = onCalculate, onSaved = onSaved)
+
+/** Novo projeto (botão + Novo do portfólio ou link compartilhado). */
+@Composable
+fun NewProjectDialog(
+    vm: MainViewModel, url: String, collectionId: Long, onDismiss: () -> Unit,
+    onCalculate: () -> Unit, onSaved: (Long) -> Unit,
+) {
+    var collection by remember { mutableStateOf(collectionId) }
+    var name by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf(url) }
+    var img by remember { mutableStateOf("") }
+    var meta by remember { mutableStateOf<com.calc3d.app.util.WebMeta?>(null) }
+    var checked by remember { mutableStateOf(setOf<Long>()) }
+    fun chosen() = meta?.versions?.filter { it.id in checked }.orEmpty()
+    fun prepare() {
+        vm.newCalc()
+        vm.edit { it.copy(name = name, description = desc, url = link, imageUrl = img, collectionId = collection) }
+        vm.setCalcVersions(chosen(), meta?.linkedVersionId)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.Inventory2, null) },
+        title = { Text(if (url.isBlank()) "Novo projeto" else "Novo projeto do MakerWorld") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            ProjectMetaFields(name, { name = it }, desc, { desc = it }, link, { link = it }, img, { img = it },
+                onMeta = { m ->
+                    meta = m
+                    val linked = m.linkedVersionId?.takeIf { id -> m.versions.any { it.id == id } }
+                    checked = setOfNotNull(linked ?: m.versions.firstOrNull()?.id)
+                })
+            meta?.takeIf { it.versions.isNotEmpty() }?.let { m ->
+                Spacer(Modifier.height(8.dp))
+                com.calc3d.app.ui.calc.VersionChecklist(m.versions, checked,
+                    { id -> checked = if (id in checked) checked - id else checked + id },
+                    priceOf = { v -> vm.versionResult(null, v).unitPrice })
+            }
+            Spacer(Modifier.height(8.dp))
+            CollectionPicker(vm, collection) { collection = it }
+        } },
+        confirmButton = {
+            TextButton(onClick = { prepare(); onDismiss(); onCalculate() }) { Text("Calcular custo") }
+        },
+        dismissButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = {
+                prepare()
+                vm.saveProject { id -> onDismiss(); onSaved(id) }
+            }) { Text("Só salvar") }
+        },
+    )
+}
+
+/** Seletor de versão do item: cada linha mostra nome, tempo, peso e o preço calculado daquela versão. */
+@Composable
+private fun VersionSelector(vm: MainViewModel, p: Project, onManage: () -> Unit) {
+    val versions = p.versions().sortedBy { norm(it.title) }
+    val base = p.input()
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Versão", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onManage) { Text(if (versions.isEmpty()) "Buscar versões" else "Gerenciar") }
+            }
+            if (versions.isEmpty()) Text("Este item não tem versões. Se o projeto no MakerWorld tiver vários arquivos de impressão, toque em Buscar versões.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            versions.forEach { v ->
+                val selected = v.id == p.selectedVersion
+                val r = if (selected) null else vm.versionResult(base, v)
+                Row(Modifier.fillMaxWidth().clickable(enabled = !selected) { vm.selectVersion(p, v.id) }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.RadioButton(selected, { vm.selectVersion(p, v.id) })
+                    ProjectImage(v.imageUrl, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                    Column(Modifier.weight(1f)) {
+                        Text(v.title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 2)
+                        Text(listOfNotNull(v.hours.takeIf { it > 0 }?.hoursLabel(), v.grams.takeIf { it > 0 }?.let { "${it.trimNum()} g" })
+                            .joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text((if (selected) p.unitPrice else r!!.unitPrice).brl(), style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+
+@Suppress("unused") private val keepWidth = Modifier.width(0.dp)
+
+/** Importar uma coleção do MakerWorld para uma coleção do app. */
+@Composable
+fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () -> Unit, onImported: (Long) -> Unit) {
+    val projects by vm.projects.collectAsState()
+    fun isProfile(u: String) = com.calc3d.app.util.isMakerWorldProfileCollections(u)
+    fun isOne(u: String) = com.calc3d.app.util.isMakerWorldCollection(u)
+    // só o link compartilhado para o app; a área de transferência não é lida
+    val start = remember { initialUrl }
+    var url by remember { mutableStateOf(start) }
+    var loading by remember { mutableStateOf(isOne(start) || isProfile(start)) }
+    // modo "minhas coleções": lista, escolha e fila de importação
+    var refs by remember { mutableStateOf<List<com.calc3d.app.util.MwCollectionRef>?>(null) }
+    var refsChecked by remember { mutableStateOf(setOf<Long>()) }
+    var queue by remember { mutableStateOf<List<com.calc3d.app.util.MwCollectionRef>>(emptyList()) }
+    var queueTotal by remember { mutableStateOf(0) }
+    var lastCollectionId by remember { mutableStateOf<Long?>(null) }
+    var coll by remember { mutableStateOf<com.calc3d.app.util.MwCollection?>(null) }
+    var checked by remember { mutableStateOf(setOf<Long>()) }
+    val have = projects.mapNotNull { com.calc3d.app.util.makerWorldModelId(it.makerWorldUrl) }.toSet()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.Folder, null) },
+        title = { Text("Importar coleção do MakerWorld") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (queueTotal == 0) OutlinedTextField(url, { v -> url = v.trim(); coll = null; refs = null; loading = isOne(url) || isProfile(url) },
+                    label = { Text("Link da coleção ou de “Minhas coleções”") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = { if (url.isNotEmpty()) IconButton(onClick = { url = ""; coll = null; refs = null; loading = false }) {
+                        Icon(Icons.Outlined.Close, "Limpar") } },
+                    supportingText = { Text("Uma coleção: …/collections/123-nome. Várias: …/@seu_usuario/collections") })
+                // várias coleções: importa uma por vez
+                if (queue.isNotEmpty()) {
+                    val cur = queue.first()
+                    Text("Importando ${queueTotal - queue.size + 1} de $queueTotal: ${cur.title}", style = MaterialTheme.typography.titleSmall)
+                    androidx.compose.runtime.key(cur.id) {
+                        com.calc3d.app.util.MakerWorldCollectionFetcher(cur.url) { c ->
+                            val fixed = if (c.title.isBlank()) c.copy(title = cur.title) else c
+                            vm.importMakerWorldCollection(fixed, fixed.items) { id -> lastCollectionId = id }
+                            queue = queue.drop(1)
+                            if (queue.isEmpty()) onDismiss()
+                        }
+                    }
+                } else if (loading && isProfile(url) && refs == null) com.calc3d.app.util.MakerWorldProfileCollectionsFetcher(url) { list ->
+                    refs = list; loading = false; refsChecked = list.map { it.id }.toSet()
+                } else if (loading && coll == null && isOne(url)) com.calc3d.app.util.MakerWorldCollectionFetcher(url) { c ->
+                    coll = c; loading = false; checked = c.items.map { it.modelId }.toSet()
+                }
+                if (queue.isEmpty()) refs?.let { list ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${list.size} coleções", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { refsChecked = if (refsChecked.size == list.size) emptySet() else list.map { it.id }.toSet() }) {
+                            Text(if (refsChecked.size == list.size) "Desmarcar" else "Marcar todas")
+                        }
+                    }
+                    list.sortedBy { norm(it.title) }.forEach { r ->
+                        Row(Modifier.fillMaxWidth().clickable { refsChecked = if (r.id in refsChecked) refsChecked - r.id else refsChecked + r.id }
+                            .padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(r.id in refsChecked, { refsChecked = if (r.id in refsChecked) refsChecked - r.id else refsChecked + r.id })
+                            Icon(Icons.Outlined.Folder, null, Modifier.size(18.dp))
+                            Text("  ${r.title}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text("${r.count}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                coll?.let { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.title.ifBlank { "Coleção" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            checked = if (checked.size == c.items.size) emptySet() else c.items.map { it.modelId }.toSet()
+                        }) { Text(if (checked.size == c.items.size) "Desmarcar" else "Marcar todos") }
+                    }
+                    Text("${c.items.size} modelo(s)" + (if (c.total > c.items.size) " de ${c.total} (os demais não carregaram)" else "") +
+                        ". Os projetos entram sem custo; abra cada um e toque em Buscar versões para calcular.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    c.items.sortedBy { norm(it.title) }.forEach { it0 ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            checked = if (it0.modelId in checked) checked - it0.modelId else checked + it0.modelId
+                        }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.Checkbox(it0.modelId in checked, {
+                                checked = if (it0.modelId in checked) checked - it0.modelId else checked + it0.modelId
+                            })
+                            ProjectImage(it0.cover, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                            Column(Modifier.weight(1f)) {
+                                Text(it0.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                                if (it0.modelId in have) Text("já no portfólio", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (refs != null) TextButton(enabled = refsChecked.isNotEmpty() && queue.isEmpty(), onClick = {
+                queue = refs!!.filter { it.id in refsChecked }.sortedBy { norm(it.title) }; queueTotal = queue.size
+            }) { Text(if (queue.isEmpty()) "Importar ${refsChecked.size} coleções" else "Importando…") }
+            else TextButton(enabled = coll != null && checked.isNotEmpty(), onClick = {
+                val c = coll ?: return@TextButton
+                vm.importMakerWorldCollection(c, c.items.filter { it.modelId in checked }) { id -> onImported(id) }
+                onDismiss()
+            }) { Text("Importar ${checked.size}") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
