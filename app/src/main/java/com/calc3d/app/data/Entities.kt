@@ -146,6 +146,10 @@ data class ProjectCollection(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val description: String,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Link da coleção no MakerWorld (vazio = coleção criada só no app). */
+    @ColumnInfo(defaultValue = "") val sourceUrl: String = "",
+    /** Última sincronização com o MakerWorld (0 = nunca). */
+    @ColumnInfo(defaultValue = "0") val lastSyncAt: Long = 0,
 )
 
 @Serializable

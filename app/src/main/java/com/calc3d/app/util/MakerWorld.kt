@@ -48,17 +48,32 @@ private const val EXTRACT_JS = """
 (function(){
   function m(p){var e=document.querySelector('meta[property="'+p+'"]')||document.querySelector('meta[name="'+p+'"]');return e?e.getAttribute('content'):'';}
   var out={title:m('og:title')||document.title||'', image:m('og:image')||m('twitter:image')||'', versions:[]};
-  try{
-    var d=JSON.parse(document.getElementById('__NEXT_DATA__').textContent);
-    var g=d.props.pageProps.design;
-    if(g){
+  function fromDesign(g){
       out.title=g.titleTranslated||g.title||out.title; out.image=g.coverUrl||out.image; out.defaultId=g.defaultInstanceId||0;
+      out.versions=[];
       (g.instances||[]).forEach(function(i){
         out.versions.push({id:i.id, title:i.titleTranslated||i.title||'', cover:i.cover||'', seconds:i.prediction||0, grams:i.weight||0,
           filaments:(i.instanceFilaments||[]).map(function(f){return {type:f.type||'PLA', color:f.color||'#9E9E9E', grams:parseFloat(f.usedG)||0};})});
       });
-    }
+  }
+  try{
+    var d=JSON.parse(document.getElementById('__NEXT_DATA__').textContent);
+    var g=d.props.pageProps.design;
+    if(g && g.instances && g.instances.length){ fromDesign(g); }
   }catch(e){}
+  // plano B: dados do modelo pela API do próprio site (mesma origem, já passou pelo Cloudflare)
+  if(!out.versions.length){
+    var mm=location.pathname.match(/\/models\/(\d+)/);
+    if(mm){
+      if(window.__c3dDesign){ fromDesign(window.__c3dDesign); }
+      else if(!window.__c3dReq){
+        window.__c3dReq=1;
+        fetch('/api/v1/design-service/design/'+mm[1],{credentials:'include'}).then(function(r){return r.json();})
+          .then(function(j){ window.__c3dDesign=j; }).catch(function(){ window.__c3dReq=0; });
+      }
+    }
+  }
+  out.hasVersions=out.versions.length>0;
   return JSON.stringify(out);
 })()
 """
@@ -100,11 +115,17 @@ fun MakerWorldFetcher(url: String, onResult: (WebMeta) -> Unit, onGiveUp: () -> 
     var done by remember(url) { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf(false) }
 
+    // resultado sem versões só é aceito depois de várias tentativas (a página/API pode ainda estar carregando)
+    var imageOnly by remember(url) { mutableStateOf<WebMeta?>(null) }
+    var imageOnlyTries by remember(url) { mutableStateOf(0) }
     fun tryExtract(view: WebView) {
         if (done) return
         view.evaluateJavascript(EXTRACT_JS) { raw ->
             if (done) return@evaluateJavascript
-            parseMeta(raw ?: return@evaluateJavascript, url)?.let { done = true; onResult(it) }
+            val meta = parseMeta(raw ?: return@evaluateJavascript, url) ?: return@evaluateJavascript
+            if (meta.versions.isNotEmpty() || makerWorldModelId(url) == null) { done = true; onResult(meta); return@evaluateJavascript }
+            imageOnly = meta; imageOnlyTries++
+            if (imageOnlyTries >= 12) { done = true; onResult(meta) }   // ~9 s sem versões: segue só com nome e imagem
         }
     }
 

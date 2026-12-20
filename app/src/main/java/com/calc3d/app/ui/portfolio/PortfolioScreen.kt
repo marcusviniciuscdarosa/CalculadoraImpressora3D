@@ -29,6 +29,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.calc3d.app.util.dateTime
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Folder
@@ -100,6 +103,7 @@ fun PortfolioScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(0) } // 0 todos, 1 unitária, 2 bandeja, 3 com link
     var renaming by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val q = norm(query.trim())
     val searching = q.isNotEmpty() || filter != 0
@@ -133,9 +137,16 @@ fun PortfolioScreen(
                 if (current != null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.primary)
                     Text("  ${current.description}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { syncing = true }) { Icon(Icons.Outlined.Sync, "Sincronizar com MakerWorld") }
                     IconButton(onClick = { renaming = true }) { Icon(Icons.Outlined.Edit, "Renomear coleção") }
                     IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Excluir coleção") }
                 }
+                if (current != null) Text(
+                    when {
+                        current.sourceUrl.isBlank() -> "Coleção só do app. Toque em ⟳ para vincular a uma coleção do MakerWorld."
+                        current.lastSyncAt > 0 -> "Vinculada ao MakerWorld • sincronizada em ${current.lastSyncAt.dateTime()}"
+                        else -> "Vinculada ao MakerWorld"
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(if (current != null) "Buscar nesta coleção" else "Buscar no portfólio") }, singleLine = true,
@@ -160,6 +171,7 @@ fun PortfolioScreen(
         items(shown, key = { it.id }, span = { GridItemSpan(2) }) { p -> ProjectCard(p) { onOpenProject(p.id) } }
     }
 
+    if (syncing && current != null) SyncCollectionsDialog(vm, only = current, onDismiss = { syncing = false })
     if (renaming && current != null) CollectionNameDialog(current.description, "Renomear coleção",
         onSave = { vm.renameCollection(current, it); renaming = false }, onDismiss = { renaming = false })
     if (confirmDelete && current != null) AlertDialog(
@@ -536,13 +548,14 @@ fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () 
                     androidx.compose.runtime.key(cur.id) {
                         com.calc3d.app.util.MakerWorldCollectionFetcher(cur.url) { c ->
                             val fixed = if (c.title.isBlank()) c.copy(title = cur.title) else c
-                            vm.importMakerWorldCollection(fixed, fixed.items) { id -> lastCollectionId = id }
+                            vm.importMakerWorldCollection(fixed, fixed.items, cur.url) { id -> lastCollectionId = id }
                             queue = queue.drop(1)
                             if (queue.isEmpty()) onDismiss()
                         }
                     }
                 } else if (loading && isProfile(url) && refs == null) com.calc3d.app.util.MakerWorldProfileCollectionsFetcher(url) { list ->
                     refs = list; loading = false; refsChecked = list.map { it.id }.toSet()
+                    vm.rememberMakerWorldProfile(url)   // permite "Sincronizar tudo" depois
                 } else if (loading && coll == null && isOne(url)) com.calc3d.app.util.MakerWorldCollectionFetcher(url) { c ->
                     coll = c; loading = false; checked = c.items.map { it.modelId }.toSet()
                 }
@@ -597,10 +610,93 @@ fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () 
             }) { Text(if (queue.isEmpty()) "Importar ${refsChecked.size} coleções" else "Importando…") }
             else TextButton(enabled = coll != null && checked.isNotEmpty(), onClick = {
                 val c = coll ?: return@TextButton
-                vm.importMakerWorldCollection(c, c.items.filter { it.modelId in checked }) { id -> onImported(id) }
+                vm.importMakerWorldCollection(c, c.items.filter { it.modelId in checked }, url) { id -> onImported(id) }
                 onDismiss()
             }) { Text("Importar ${checked.size}") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+
+/**
+ * Sincroniza com o MakerWorld: uma coleção (only) ou todas. Em "todas", se o app conhece sua página
+ * "Minhas coleções", também traz coleções novas. Modelos novos entram; os removidos lá saem da coleção (sem apagar).
+ */
+@Composable
+fun SyncCollectionsDialog(vm: MainViewModel, only: com.calc3d.app.data.ProjectCollection?, onDismiss: () -> Unit) {
+    val settings by vm.settings.collectAsState()
+    val collections by vm.collections.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var linkUrl by remember { mutableStateOf("") }                      // para vincular coleção só do app
+    val profile = settings.makerWorldProfileUrl.takeIf { only == null && it.isNotBlank() }
+    var listing by remember { mutableStateOf(profile != null) }          // lendo "Minhas coleções"
+    var queue by remember { mutableStateOf<List<Pair<String, String>>?>(null) } // (url, nome)
+    var total by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    val results = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+
+    fun start(list: List<Pair<String, String>>) { queue = list; total = list.size }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        when {
+            only != null && only.sourceUrl.isNotBlank() -> start(listOf(only.sourceUrl to only.description))
+            only == null && profile == null -> start(collections.filter { it.sourceUrl.isNotBlank() }.map { it.sourceUrl to it.description })
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        icon = { Icon(Icons.Outlined.Sync, null) },
+        title = { Text(if (only != null) "Sincronizar “${only.description}”" else "Sincronizar com MakerWorld") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (only != null && only.sourceUrl.isBlank() && queue == null) {
+                    Text("Esta coleção ainda não está vinculada. Cole o link da coleção correspondente no MakerWorld:",
+                        style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(linkUrl, { linkUrl = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("Link da coleção") },
+                        trailingIcon = { if (linkUrl.isNotEmpty()) IconButton(onClick = { linkUrl = "" }) { Icon(Icons.Outlined.Close, "Limpar") } })
+                }
+                if (listing && profile != null) com.calc3d.app.util.MakerWorldProfileCollectionsFetcher(profile) { refs ->
+                    listing = false
+                    // coleções do perfil + vinculadas que não aparecem lá (por segurança)
+                    val fromProfile = refs.map { it.url to it.title }
+                    val ids = refs.map { it.id.toString() }.toSet()
+                    val extra = collections.filter { c -> c.sourceUrl.isNotBlank() &&
+                        Regex("/collections/(\\d+)").find(c.sourceUrl)?.groupValues?.get(1) !in ids }.map { it.sourceUrl to it.description }
+                    start(fromProfile + extra)
+                }
+                val q = queue
+                if (q != null && q.isNotEmpty()) {
+                    val (u, n) = q.first()
+                    Text("Sincronizando ${total - q.size + 1} de $total: $n", style = MaterialTheme.typography.titleSmall)
+                    androidx.compose.runtime.key(u) {
+                        com.calc3d.app.util.MakerWorldCollectionFetcher(u) { c ->
+                            busy = true
+                            scope.launch {
+                                val fixed = if (c.title.isBlank()) c.copy(title = n) else c
+                                results += vm.syncMakerWorldCollection(fixed, fixed.items, u, removeMissing = true).summary
+                                busy = false
+                                queue = q.drop(1)
+                            }
+                        }
+                    }
+                }
+                if (q != null && q.isEmpty()) Text(if (total == 0) "Nenhuma coleção vinculada ao MakerWorld. Importe pela opção " +
+                    "“Importar coleção do MakerWorld” (com o link de “Minhas coleções”) para vincular." else "Sincronização concluída.",
+                    style = MaterialTheme.typography.titleSmall)
+                results.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                if (profile == null && only == null && q != null && q.isEmpty()) Text(
+                    "Dica: importe uma vez pela página “Minhas coleções” para que coleções novas também sejam trazidas.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            if (only != null && only.sourceUrl.isBlank() && queue == null) TextButton(
+                enabled = com.calc3d.app.util.isMakerWorldCollection(linkUrl),
+                onClick = { start(listOf(linkUrl to only.description)) }) { Text("Vincular e sincronizar") }
+            else TextButton(enabled = !busy && queue?.isEmpty() == true, onClick = onDismiss) { Text("Fechar") }
+        },
+        dismissButton = { if (queue?.isEmpty() != true) TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancelar") } },
     )
 }

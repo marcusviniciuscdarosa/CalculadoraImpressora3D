@@ -470,17 +470,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (calc.value.projectId == p.id) _calc.update { it.copy(collectionId = collectionId) }
     }
 
+    /** Resultado de importar/sincronizar uma coleção. */
+    data class SyncResult(val collectionId: Long, val name: String, val created: Int, val linked: Int, val removed: Int,
+                          val elsewhere: Int, val newCollection: Boolean) {
+        val summary: String get() = listOfNotNull(
+            "“$name”" + if (newCollection) " (nova)" else "",
+            "$created novo(s)".takeIf { created > 0 },
+            "$linked adicionado(s)".takeIf { linked > 0 },
+            "$removed saiu(saíram) da coleção".takeIf { removed > 0 },
+            "sem novidades".takeIf { created + linked + removed == 0 },
+        ).joinToString(" • ")
+    }
+
+    private fun mwCollectionId(url: String) = Regex("/collections/(\\d+)").find(url)?.groupValues?.get(1)
+
     /**
-     * Importa uma coleção do MakerWorld: cria (ou reaproveita) a coleção no app com o mesmo nome e
-     * um projeto por modelo. Modelos já no portfólio (mesmo link) não são duplicados: só entram na coleção.
+     * Importa ou sincroniza uma coleção do MakerWorld: vincula à coleção do app (pelo link de origem ou pelo nome),
+     * cria projetos para modelos novos e, se removeMissing e a coleção carregou inteira, tira da coleção
+     * (sem apagar) os projetos que saíram dela no MakerWorld.
      */
-    fun importMakerWorldCollection(c: com.calc3d.app.util.MwCollection, chosen: List<com.calc3d.app.util.MwCollectionItem>,
-                                   onDone: (Long) -> Unit = {}) = viewModelScope.launch {
+    suspend fun syncMakerWorldCollection(
+        c: com.calc3d.app.util.MwCollection, chosen: List<com.calc3d.app.util.MwCollectionItem>,
+        sourceUrl: String, removeMissing: Boolean,
+    ): SyncResult {
         val name = c.title.ifBlank { "Coleção MakerWorld" }
-        val existingCol = repo.db.collections().all().firstOrNull { ColorNames.normalize(it.description) == ColorNames.normalize(name) }
-        val colId = existingCol?.id ?: repo.saveCollection(ProjectCollection(description = name))
-        val byModel = repo.db.projects().all().mapNotNull { p -> com.calc3d.app.util.makerWorldModelId(p.makerWorldUrl)?.let { it to p } }.toMap()
-        var created = 0; var linked = 0; var elsewhere = 0
+        val srcId = mwCollectionId(sourceUrl)
+        val all = repo.db.collections().all()
+        val existing = all.firstOrNull { srcId != null && mwCollectionId(it.sourceUrl) == srcId }
+            ?: all.firstOrNull { it.sourceUrl.isBlank() && ColorNames.normalize(it.description) == ColorNames.normalize(name) }
+        val colId = if (existing != null) {
+            repo.saveCollection(existing.copy(sourceUrl = sourceUrl.ifBlank { existing.sourceUrl }, lastSyncAt = System.currentTimeMillis()))
+            existing.id
+        } else repo.saveCollection(ProjectCollection(description = name, sourceUrl = sourceUrl, lastSyncAt = System.currentTimeMillis()))
+        val projects = repo.db.projects().all()
+        val byModel = projects.mapNotNull { p -> com.calc3d.app.util.makerWorldModelId(p.makerWorldUrl)?.let { it to p } }.toMap()
+        var created = 0; var linked = 0; var elsewhere = 0; var removed = 0
         chosen.forEach { item ->
             val p = byModel[item.modelId]
             when {
@@ -491,10 +515,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else -> elsewhere++
             }
         }
+        // removidos no MakerWorld: só com a coleção completa, para não tirar nada por engano
+        if (removeMissing && c.items.isNotEmpty() && (c.total == 0 || c.items.size >= c.total)) {
+            val ids = c.items.map { it.modelId }.toSet()
+            projects.filter { it.collectionId == colId }.forEach { p ->
+                val mid = com.calc3d.app.util.makerWorldModelId(p.makerWorldUrl)
+                if (mid != null && mid !in ids) { repo.saveProject(p.copy(collectionId = 0)); removed++ }
+            }
+        }
         changed()
-        toast(listOfNotNull("“$name”: $created novo(s)", "$linked já existente(s) adicionado(s)".takeIf { linked > 0 },
-            "$elsewhere em outra coleção (mantidos)".takeIf { elsewhere > 0 }).joinToString(" • "))
-        onDone(colId)
+        return SyncResult(colId, name, created, linked, removed, elsewhere, existing == null)
+    }
+
+    /** Importação manual (diálogo): só adiciona, não remove. */
+    fun importMakerWorldCollection(c: com.calc3d.app.util.MwCollection, chosen: List<com.calc3d.app.util.MwCollectionItem>,
+                                   sourceUrl: String = "", onDone: (Long) -> Unit = {}) = viewModelScope.launch {
+        val r = syncMakerWorldCollection(c, chosen, sourceUrl, removeMissing = false)
+        toast(r.summary); onDone(r.collectionId)
+    }
+
+    fun rememberMakerWorldProfile(url: String) = viewModelScope.launch {
+        repo.settings.update { it.copy(makerWorldProfileUrl = url.substringBefore('?').substringBefore('#')) }
     }
 
     // ---------- filamentos / acessórios ----------

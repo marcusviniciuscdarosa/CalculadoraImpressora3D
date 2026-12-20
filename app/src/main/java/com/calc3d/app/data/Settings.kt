@@ -66,6 +66,8 @@ data class AppSettings(
     val themeMode: Int = 0, // 0 sistema, 1 claro, 2 escuro
     val dynamicColor: Boolean = true,
     val seeded: Boolean = false,
+    /** Página "Minhas coleções" do MakerWorld, para sincronizar também coleções novas. */
+    val makerWorldProfileUrl: String = "",
 )
 
 private val Context.dataStore by preferencesDataStore("settings")

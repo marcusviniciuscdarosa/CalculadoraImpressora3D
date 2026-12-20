@@ -119,7 +119,7 @@ interface QuoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAll(l: List<Quote>)
 }
 
-@Database(entities = [Filament::class, FilamentColor::class, Brand::class, ProjectCollection::class, Printer::class, PrintJob::class, Accessory::class, Project::class, Quote::class], version = 5, exportSchema = true)
+@Database(entities = [Filament::class, FilamentColor::class, Brand::class, ProjectCollection::class, Printer::class, PrintJob::class, Accessory::class, Project::class, Quote::class], version = 6, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun filaments(): FilamentDao
@@ -136,7 +136,7 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile private var instance: AppDatabase? = null
         fun get(ctx: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "calc3d.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
     }
@@ -175,5 +175,13 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         db.execSQL("CREATE TABLE IF NOT EXISTS `printers` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `watts` REAL NOT NULL, `pricePaid` REAL NOT NULL, `isDefault` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `print_jobs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `printerId` INTEGER NOT NULL, `name` TEXT NOT NULL, `projectId` INTEGER NOT NULL, `quoteId` INTEGER NOT NULL, `pieces` INTEGER NOT NULL, `hours` REAL NOT NULL, `cost` REAL NOT NULL, `revenue` REAL NOT NULL, `createdAt` INTEGER NOT NULL)")
         db.execSQL("ALTER TABLE `quotes` ADD COLUMN `printerId` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** v5 -> v6: coleções lembram o link do MakerWorld para sincronizar. */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `collections` ADD COLUMN `sourceUrl` TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE `collections` ADD COLUMN `lastSyncAt` INTEGER NOT NULL DEFAULT 0")
     }
 }

@@ -14,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
@@ -169,7 +170,8 @@ fun AppRoot(vm: MainViewModel) {
     var newMenu by remember { mutableStateOf(false) }
     var newProjectIn by remember { mutableStateOf<Long?>(null) }   // coleção do novo projeto (0 = nenhuma)
     var newCollection by remember { mutableStateOf(false) }
-    var importCollection by remember { mutableStateOf<String?>(null) }   // link inicial (vazio = colar)
+    var importCollection by remember { mutableStateOf<String?>(null) }
+    var syncAll by remember { mutableStateOf(false) }   // link inicial (vazio = colar)
 
     val open3mf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::open3mf) }
 
@@ -228,6 +230,8 @@ fun AppRoot(vm: MainViewModel) {
                             leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { newMenu = false; newCollection = true })
                         if (route == "portfolio") DropdownMenuItem(text = { Text("Importar coleção do MakerWorld") },
                             leadingIcon = { Icon(Icons.Outlined.Link, null) }, onClick = { newMenu = false; importCollection = "" })
+                        if (route == "portfolio") DropdownMenuItem(text = { Text("Sincronizar com MakerWorld") },
+                            leadingIcon = { Icon(Icons.Outlined.Sync, null) }, onClick = { newMenu = false; syncAll = true })
                     }
                 }
             }
@@ -300,6 +304,7 @@ fun AppRoot(vm: MainViewModel) {
         shared?.takeIf { com.calc3d.app.util.isMakerWorldCollection(it) || com.calc3d.app.util.isMakerWorldProfileCollections(it) }
             ?.let { importCollection = it; vm.onSharedUrl(null) }
     }
+    if (syncAll) com.calc3d.app.ui.portfolio.SyncCollectionsDialog(vm, only = null, onDismiss = { syncAll = false })
     importCollection?.let { u ->
         com.calc3d.app.ui.portfolio.ImportCollectionDialog(vm, u, onDismiss = { importCollection = null },
             onImported = { id -> nav.navigate("collection/$id") })
