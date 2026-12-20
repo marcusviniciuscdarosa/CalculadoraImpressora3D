@@ -304,9 +304,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (r.gramsByFilament.isNotEmpty()) missing = repo.consumeByColor(r.gramsByFilament.mapValues { it.value * n })
         repo.recordJob(PrintJob(printerId = printerId, name = p.name, projectId = p.id, pieces = r.pieces * n,
             hours = input.hours * n, cost = r.totalCost * n, revenue = r.totalPrice * n))
+        // insumos/acessórios: 1 unidade de cada por peça
+        val short = repo.consumeAccessories(input.accessories.groupBy { it.name }.mapValues { (r.pieces * n).toDouble() * it.value.size })
         changed()
         toast("Impressão registrada" + (if (r.gramsByFilament.isNotEmpty()) " • estoque −${(r.gramsByFilament.values.sum() * n).toInt()} g" else "") +
-            if (missing > 1) " (faltaram ${missing.toInt()} g)" else "")
+            (if (missing > 1) " (faltaram ${missing.toInt()} g)" else "") +
+            if (short.isNotEmpty()) " • faltou: ${short.joinToString()}" else "")
     }
 
     fun savePrinter(p: Printer) = viewModelScope.launch { repo.savePrinter(p); changed() }
@@ -436,7 +439,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val v = stored.firstOrNull { it.id == id } ?: return@launch
         val input = versionInput(current, v)
         val r = CostEngine.calculate(input)
-        repo.saveProject(p.copy(versionsJson = stored.versionsToJson(), selectedVersion = id,
+        repo.saveProject(p.copy(versionsJson = stored.versionsToJson(), selectedVersion = id, imageUrl = p.imageUrl.ifBlank { v.imageUrl },
             inputJson = AppJson.encodeToString(input), grams = CostEngine.totalGrams(input), hours = input.hours,
             isTray = input.mode == PrintMode.TRAY, pieces = r.pieces, unitCost = r.unitCost, unitPrice = r.unitPrice))
         if (calc.value.projectId == p.id) repo.db.projects().get(p.id)?.let { loadProject(it) }
@@ -445,14 +448,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Portfólio: define quais versões o item mantém (vindas do MakerWorld). */
-    fun setProjectVersions(p: Project, chosen: List<ProjectVersion>, primary: Long?) = viewModelScope.launch {
+    fun setProjectVersions(p: Project, chosen: List<ProjectVersion>, primary: Long?, imageUrl: String = "") = viewModelScope.launch {
+        // projeto sem imagem: usa a capa do MakerWorld
+        val img = p.imageUrl.ifBlank { imageUrl.ifBlank { chosen.firstOrNull { it.id == primary }?.imageUrl ?: chosen.firstOrNull()?.imageUrl ?: "" } }
         if (chosen.isEmpty()) {
-            repo.saveProject(p.copy(versionsJson = "", selectedVersion = 0)); changed(); return@launch
+            repo.saveProject(p.copy(versionsJson = "", selectedVersion = 0, imageUrl = img)); changed(); return@launch
         }
         val keep = p.versions().associateBy { it.id }
         val merged = chosen.map { keep[it.id]?.let { old -> it.copy(inputJson = old.inputJson, unitCost = old.unitCost, unitPrice = old.unitPrice) } ?: it }
         val target = merged.firstOrNull { it.id == p.selectedVersion } ?: merged.firstOrNull { it.id == primary } ?: merged.first()
-        val saved = p.copy(versionsJson = merged.versionsToJson())
+        val saved = p.copy(versionsJson = merged.versionsToJson(), imageUrl = img)
         repo.saveProject(saved)
         selectVersion(saved.copy(selectedVersion = if (keep.containsKey(target.id)) saved.selectedVersion else 0), target.id)
     }
@@ -510,8 +515,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 p == null -> { repo.saveProject(Project(name = item.title.ifBlank { "Modelo ${item.modelId}" }, imageUrl = item.cover,
                     makerWorldUrl = item.url, collectionId = colId, tags = "makerworld")); created++ }
-                p.collectionId == colId -> {}
-                p.collectionId == 0L -> { repo.saveProject(p.copy(collectionId = colId)); linked++ }
+                p.collectionId == colId -> if (p.imageUrl.isBlank() && item.cover.isNotBlank()) repo.saveProject(p.copy(imageUrl = item.cover))
+                p.collectionId == 0L -> { repo.saveProject(p.copy(collectionId = colId, imageUrl = p.imageUrl.ifBlank { item.cover })); linked++ }
                 else -> elsewhere++
             }
         }
@@ -577,7 +582,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val perPiece = r.gramsByFilament.filterKeys { it > 0 }.mapValues { it.value / r.pieces }
         return QuoteItem(projectId = s.projectId, name = s.name.ifBlank { "Peça" }, imageUrl = s.imageUrl,
             qty = if (s.mode == PrintMode.TRAY) r.pieces else 1, unitCost = r.unitCost, unitPrice = r.unitPrice,
-            gramsPerPiece = perPiece, byColor = true, hoursPerPiece = (parseHours(s.hours) ?: 0.0) / maxOf(1, r.pieces))
+            gramsPerPiece = perPiece, byColor = true, hoursPerPiece = (parseHours(s.hours) ?: 0.0) / maxOf(1, r.pieces),
+            accessories = accessories.value.filter { it.id in s.accessoryIds }.map { it.name })
     }
 
     fun projectAsQuoteItem(p: Project): QuoteItem {
@@ -586,7 +592,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return QuoteItem(projectId = p.id, name = p.name, imageUrl = p.imageUrl, qty = 1,
             unitCost = r?.unitCost ?: p.unitCost, unitPrice = r?.unitPrice ?: p.unitPrice,
             gramsPerPiece = r?.gramsByFilament?.filterKeys { it > 0 }?.mapValues { it.value / r.pieces } ?: emptyMap(),
-            byColor = true, hoursPerPiece = if (r != null) (input?.hours ?: 0.0) / maxOf(1, r.pieces) else 0.0)
+            byColor = true, hoursPerPiece = if (r != null) (input?.hours ?: 0.0) / maxOf(1, r.pieces) else 0.0,
+            accessories = input?.accessories?.map { it.name }.orEmpty())
     }
 
     fun saveQuote(q: Quote, onSaved: (Long) -> Unit = {}) = viewModelScope.launch {
@@ -628,6 +635,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repo.recordJob(PrintJob(printerId = toSave.printerId, name = "Pedido ${toSave.clientName}", quoteId = toSave.id,
                 pieces = t.pieces, hours = hours, cost = t.cost, revenue = t.total - t.shipping))
             msg += " • impressão registrada"
+            val units = mutableMapOf<String, Double>()
+            toSave.items().forEach { item ->
+                val names = item.accessories.ifEmpty {
+                    item.projectId?.let { id -> projects.value.firstOrNull { it.id == id } }?.input()?.accessories?.map { it.name }.orEmpty()
+                }
+                names.forEach { n -> units[n] = (units[n] ?: 0.0) + item.qty }
+            }
+            val short = repo.consumeAccessories(units)
+            if (units.isNotEmpty()) msg += " • insumos descontados"
+            if (short.isNotEmpty()) msg += " • faltou: ${short.joinToString()}"
         }
         changed(); toast(msg); onDone()
     }

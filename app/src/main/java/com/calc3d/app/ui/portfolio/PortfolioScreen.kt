@@ -391,7 +391,11 @@ fun ProjectDetailScreen(
                 text = { Text("Edite o projeto e informe a URL do MakerWorld para buscar as versões.") },
                 confirmButton = { TextButton(onClick = { manageVersions = false; editMeta = true }) { Text("Editar") } })
         } else if (fetched == null) {
-            com.calc3d.app.util.MakerWorldFetchDialog(p.makerWorldUrl, onResult = { m -> fetched = m }, onDismiss = { manageVersions = false })
+            com.calc3d.app.util.MakerWorldFetchDialog(p.makerWorldUrl, onResult = { m ->
+                fetched = m
+                // atualiza a imagem na hora, mesmo que você cancele a escolha das versões
+                if (p.imageUrl.isBlank() && m.imageUrl.isNotBlank()) vm.updateProject(p.copy(imageUrl = m.imageUrl))
+            }, onDismiss = { manageVersions = false })
         } else {
             val m = fetched!!
             val existing = p.versions().map { it.id }.toSet()
@@ -406,7 +410,7 @@ fun ProjectDetailScreen(
                         priceOf = { v -> vm.versionResult(p.input(), v).unitPrice })
                 } },
                 confirmButton = { TextButton(onClick = {
-                    vm.setProjectVersions(p, m.versions.filter { it.id in checked }, m.linkedVersionId)
+                    vm.setProjectVersions(p, m.versions.filter { it.id in checked }, m.linkedVersionId, m.imageUrl)
                     manageVersions = false; fetched = null
                 }) { Text("Salvar") } },
                 dismissButton = { TextButton(onClick = { manageVersions = false; fetched = null }) { Text("Cancelar") } },

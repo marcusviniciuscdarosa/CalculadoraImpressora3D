@@ -240,20 +240,8 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        var disc by remember(quoteId) { mutableStateOf((q.discountPct * 100).trimNum()) }
-                        var ship by remember(quoteId) { mutableStateOf(q.shipping.trimNum()) }
-                        NumField("Desconto", disc, { v -> disc = v; draft = q.copy(discountPct = (v.toNum() ?: 0.0) / 100) }, Modifier.weight(1f), suffix = "%")
-                        NumField("Frete/entrega", ship, { v -> ship = v; draft = q.copy(shipping = v.toNum() ?: 0.0) }, Modifier.weight(1f), suffix = "R$")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Desconto automático por quantidade", style = MaterialTheme.typography.bodyMedium)
-                            Text(settings.discountTiers.joinToString(" • ") { "${it.minQty}+ pç: ${it.percent.pct()}" },
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(q.autoQtyDiscount, { draft = q.copy(autoQtyDiscount = it) })
-                    }
+                    var ship by remember(quoteId) { mutableStateOf(q.shipping.trimNum()) }
+                    NumField("Frete/entrega", ship, { v -> ship = v; draft = q.copy(shipping = v.toNum() ?: 0.0) }, Modifier.fillMaxWidth(), suffix = "R$")
                     var validText by remember(quoteId) { mutableStateOf(q.validDays.toString()) }
                     NumField("Validade", validText, { v -> validText = v; v.toIntOrNull()?.let { n -> draft = q.copy(validDays = n) } },
                         Modifier.fillMaxWidth(), suffix = "dias", decimal = false)
@@ -265,7 +253,6 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.padding(16.dp)) {
                     StatLine("Subtotal (${t.pieces} peça${if (t.pieces == 1) "" else "s"})", t.subtotal.brl())
-                    if (t.discount > 0.004) StatLine("Desconto ${t.discountPct.pct()}", "− " + t.discount.brl())
                     if (t.shipping > 0.004) StatLine("Frete", t.shipping.brl())
                     Spacer(Modifier.size(4.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {

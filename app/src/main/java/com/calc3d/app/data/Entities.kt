@@ -71,7 +71,13 @@ data class Accessory(
     val name: String,
     val cost: Double,
     val description: String = "",
-)
+    /** Unidades em estoque; null = estoque não informado (sem controle). */
+    val stockQty: Double? = null,
+    /** Avisar quando o estoque chegar a este valor. */
+    @ColumnInfo(defaultValue = "0") val lowStock: Double = 0.0,
+) {
+    val isLow: Boolean get() = stockQty != null && stockQty <= lowStock
+}
 
 @Serializable
 @Entity(tableName = "projects")
@@ -195,6 +201,8 @@ data class QuoteItem(
     /** Gramas por peça (para baixa de estoque). Chave = id da cor se byColor, senão id do rolo (versões antigas). */
     val gramsPerPiece: Map<Long, Double> = emptyMap(),
     val byColor: Boolean = false,
+    /** Acessórios cadastrados usados por peça (pelo nome), para baixa de estoque. */
+    val accessories: List<String> = emptyList(),
     /** Horas de impressão por peça (para o contador da impressora). 0 = desconhecido (itens antigos). */
     val hoursPerPiece: Double = 0.0,
 )

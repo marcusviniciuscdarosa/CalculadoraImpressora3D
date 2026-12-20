@@ -243,12 +243,19 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
 
         // ---------- Acessórios ----------
         item {
-            CollapsibleCard("Acessórios e insumos", "${accessories.size} cadastrados", Icons.Outlined.Extension) {
+            val lowAcc = accessories.filter { it.isLow }
+            CollapsibleCard("Acessórios e insumos", "${accessories.size} cadastrados" +
+                if (lowAcc.isNotEmpty()) " • ${lowAcc.size} acabando" else "", Icons.Outlined.Extension, initiallyExpanded = lowAcc.isNotEmpty()) {
+                if (lowAcc.isNotEmpty()) Text("Acabando: " + lowAcc.joinToString { "${it.name} (${it.stockQty!!.trimNum()} un)" },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 accessories.forEach { a ->
                     Row(Modifier.fillMaxWidth().clickable { editAccessory = a }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(a.name)
-                            if (a.description.isNotBlank()) Text(a.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(listOfNotNull(a.description.takeIf { it.isNotBlank() },
+                                a.stockQty?.let { "${it.trimNum().ifBlank { "0" }} un em estoque" } ?: "estoque não informado").joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (a.isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(a.cost.brl())
                     }
@@ -268,21 +275,6 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(RoundingRule.NONE to "Nenhum", RoundingRule.CENTS_90 to "Final ,90", RoundingRule.HALF to "R$ 0,50", RoundingRule.INTEGER to "Inteiro")
                         .forEach { (r, l) -> FilterChip(s.rounding == r, { vm.updateSettings { it.copy(rounding = r) } }, { Text(l) }) }
-                }
-                Text("Desconto por quantidade (peças no orçamento)", style = MaterialTheme.typography.labelLarge)
-                s.discountTiers.forEachIndexed { i, t ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SNum("A partir de", t.minQty.toDouble(), { v -> vm.updateSettings { st ->
-                            st.copy(discountTiers = st.discountTiers.toMutableList().also { l -> l[i] = l[i].copy(minQty = v.toInt()) }) } }, Modifier.weight(1f), "pç")
-                        SNum("Desconto", t.percent, { v -> vm.updateSettings { st ->
-                            st.copy(discountTiers = st.discountTiers.toMutableList().also { l -> l[i] = l[i].copy(percent = v) }) } }, Modifier.weight(1f), "%", 100.0)
-                        IconButton(onClick = { vm.updateSettings { st -> st.copy(discountTiers = st.discountTiers.filterIndexed { j, _ -> j != i }) } }) {
-                            Icon(Icons.Outlined.Delete, null)
-                        }
-                    }
-                }
-                TextButton(onClick = { vm.updateSettings { it.copy(discountTiers = it.discountTiers + DiscountTier((it.discountTiers.maxOfOrNull { t -> t.minQty } ?: 0) + 10, 0.05)) } }) {
-                    Text("+ faixa de desconto")
                 }
             }
         }
@@ -377,6 +369,8 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
         var name by remember(a) { mutableStateOf(a.name) }
         var cost by remember(a) { mutableStateOf(a.cost.trimNum()) }
         var desc by remember(a) { mutableStateOf(a.description) }
+        var stock by remember(a) { mutableStateOf(a.stockQty?.let { it.trimNum().ifBlank { "0" } } ?: "") }
+        var low by remember(a) { mutableStateOf(a.lowStock.trimNum()) }
         AlertDialog(
             onDismissRequest = { editAccessory = null },
             title = { Text(if (a.id == 0L) "Novo acessório" else "Editar acessório") },
@@ -384,10 +378,17 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
                 OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 NumField("Custo por peça", cost, { cost = it }, Modifier.fillMaxWidth(), suffix = "R$")
                 OutlinedTextField(desc, { desc = it }, label = { Text("Descrição") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumField("Em estoque", stock, { stock = it }, Modifier.weight(1f), suffix = "un")
+                    NumField("Avisar com", low, { low = it }, Modifier.weight(1f), suffix = "un")
+                }
+                Text("Vazio = não controlar o estoque deste item. A baixa é de 1 unidade por peça impressa.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (a.id != 0L) TextButton(onClick = { vm.deleteAccessory(a); editAccessory = null }) { Text("Excluir", color = MaterialTheme.colorScheme.error) }
             } },
             confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
-                vm.saveAccessory(a.copy(name = name.trim(), cost = cost.toNum() ?: 0.0, description = desc.trim())); editAccessory = null
+                vm.saveAccessory(a.copy(name = name.trim(), cost = cost.toNum() ?: 0.0, description = desc.trim(),
+                    stockQty = stock.takeIf { it.isNotBlank() }?.toNum(), lowStock = low.toNum() ?: 0.0)); editAccessory = null
             }) { Text("Salvar") } },
             dismissButton = { TextButton(onClick = { editAccessory = null }) { Text("Cancelar") } },
         )

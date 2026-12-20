@@ -80,7 +80,6 @@ object QuoteExporter {
             y += 44f; c?.drawText(label, PAD, y, p); c?.drawText(value, W - PAD, y, right(p))
         }
         line("Subtotal (${t.pieces} peça${if (t.pieces == 1) "" else "s"})", t.subtotal.brl())
-        if (t.discount > 0.004) line("Desconto (${t.discountPct.pct()})", "− " + t.discount.brl())
         if (t.shipping > 0.004) line("Frete / entrega", t.shipping.brl())
         y += 16f
         line("TOTAL", t.total.brl(), paint(48f, true, ACCENT))
@@ -143,7 +142,6 @@ object QuoteExporter {
             appendLine("Olá ${q.clientName}! Segue o orçamento${if (s.businessName.isNotBlank()) " da ${s.businessName}" else ""}:")
             appendLine()
             q.items().forEach { appendLine("• ${it.qty}x ${it.name} — ${(it.qty * it.unitPrice).brl()}") }
-            if (t.discount > 0.004) appendLine("Desconto: −${t.discount.brl()}")
             if (t.shipping > 0.004) appendLine("Frete: ${t.shipping.brl()}")
             appendLine()
             append("*Total: ${t.total.brl()}*")

@@ -249,12 +249,19 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
                     Icons.Outlined.Extension) {
                     if (accessories.isEmpty()) Text("Cadastre acessórios em Configurações.", style = MaterialTheme.typography.bodySmall)
                     accessories.forEach { a ->
+                        val selected = a.id in s.accessoryIds
+                        val lacking = selected && a.stockQty != null && a.stockQty < r.pieces
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Checkbox(checked = a.id in s.accessoryIds, onCheckedChange = { vm.toggleAccessory(a.id) })
+                            Checkbox(checked = selected, onCheckedChange = { vm.toggleAccessory(a.id) })
                             Column(Modifier.weight(1f)) {
                                 Text(a.name, style = MaterialTheme.typography.bodyMedium)
-                                if (a.description.isNotBlank()) Text(a.description, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(when {
+                                    lacking -> "faltam ${(r.pieces - a.stockQty!!).trimNum()} un • ${a.stockQty.trimNum().ifBlank { "0" }} em estoque"
+                                    a.stockQty != null -> "${a.stockQty.trimNum().ifBlank { "0" }} un em estoque"
+                                    else -> a.description
+                                }, style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (lacking) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (lacking || a.isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(a.cost.brl(), style = MaterialTheme.typography.bodyMedium)
                         }

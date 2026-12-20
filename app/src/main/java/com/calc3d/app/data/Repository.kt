@@ -218,6 +218,24 @@ class Repository(private val ctx: Context) {
         }
     }
 
+    /**
+     * Baixa de insumos/acessórios: nome -> unidades. Só mexe nos que têm estoque informado.
+     * Devolve os nomes que ficaram sem estoque suficiente.
+     */
+    suspend fun consumeAccessories(units: Map<String, Double>): List<String> {
+        val short = mutableListOf<String>()
+        db.withTransaction {
+            val byName = db.accessories().all().associateBy { com.calc3d.app.domain.ColorNames.normalize(it.name) }
+            units.forEach { (name, qty) ->
+                val a = byName[com.calc3d.app.domain.ColorNames.normalize(name)] ?: return@forEach
+                val stock = a.stockQty ?: return@forEach
+                if (qty > stock) short += a.name
+                db.accessories().upsert(a.copy(stockQty = maxOf(0.0, stock - qty)))
+            }
+        }
+        return short
+    }
+
     /** Desconta gramas por cor (chave = colorId; chave negativa = rolo de projeto antigo). */
     suspend fun consumeByColor(grams: Map<Long, Double>): Double {
         var missing = 0.0
@@ -464,11 +482,11 @@ class Repository(private val ctx: Context) {
     }
 
     suspend fun quotesCsv(): String = buildString {
-        appendLine("ID;Data;Cliente;Telefone;Status;Itens;Desconto %;Frete;Total")
+        appendLine("ID;Data;Cliente;Telefone;Status;Itens;Frete;Total")
         db.quotes().all().sortedByDescending { it.updatedAt }.forEach { q ->
             val t = QuoteMath.totals(q, settings.current())
             appendLine(listOf(q.id, df.format(Date(q.createdAt)), q.clientName, q.clientPhone, q.status.label,
-                q.items().joinToString(" + ") { "${it.qty}x ${it.name}" }, num(t.discountPct * 100),
+                q.items().joinToString(" + ") { "${it.qty}x ${it.name}" },
                 num(q.shipping), num(t.total)).joinToString(";") { csv(it) })
         }
     }
@@ -505,10 +523,10 @@ object QuoteMath {
         val pieces = items.sumOf { it.qty }
         val subtotal = items.sumOf { it.unitPrice * it.qty }
         val cost = items.sumOf { it.unitCost * it.qty }
-        val auto = if (q.autoQtyDiscount) CostEngine.quantityDiscount(pieces, s.discountTiers) else 0.0
-        val pct = maxOf(q.discountPct, auto)
-        val discount = subtotal * pct
-        val total = CostEngine.roundPrice(subtotal - discount, s.rounding) + q.shipping
+        // orçamentos não têm desconto
+        val pct = 0.0
+        val discount = 0.0
+        val total = CostEngine.roundPrice(subtotal, s.rounding) + q.shipping
         return QuoteTotals(subtotal, cost, pct, discount, q.shipping, total, total - q.shipping - cost, pieces)
     }
 }
