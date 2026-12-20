@@ -698,6 +698,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun quotesCsv() = repo.quotesCsv()
 
     private fun changed() {
-        if (settings.value.autoBackup && settings.value.backupUri.isNotBlank()) BackupWorker.scheduleSoon(getApplication())
+        // o backup automático roda uma vez por dia às 02:00 (BackupWorker); nada a fazer a cada alteração
     }
 }

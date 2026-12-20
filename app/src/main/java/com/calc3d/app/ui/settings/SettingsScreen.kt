@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Print
@@ -117,10 +118,17 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
     val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
+    // seletor de contas do Android: só para mostrar qual conta Google é usada no backup (não pede permissão)
+    val chooseAccount = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        res.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)?.let { acc -> vm.updateSettings { it.copy(backupAccount = acc) } }
+    }
+    fun askAccount() = chooseAccount.launch(android.accounts.AccountManager.newChooseAccountIntent(
+        null, null, arrayOf("com.google"), "Qual conta Google você usa no Google Drive do backup?", null, null, null))
     val chooseBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             runCatching { ctx.contentResolver.takePersistableUriPermission(uri, rwFlags) }
             vm.setBackupFile(uri, ThreeMfImporter.displayName(ctx, uri))
+            if (s.backupAccount.isBlank()) askAccount()
         }
     }
     /** Aceita só arquivos .json; avisa e devolve null para qualquer outro (APK, 3MF, planilha...). */
@@ -132,12 +140,6 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
             return null
         }
         return uri
-    }
-    val useExistingBackupFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
-        jsonOnly(picked)?.let { uri ->
-            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, rwFlags) }
-            vm.setBackupFile(uri, ThreeMfImporter.displayName(ctx, uri))
-        }
     }
     val exportCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(vm::exportBackupTo)
@@ -154,9 +156,15 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
         item {
             CollapsibleCard("Conta Google e backup", if (s.backupUri.isBlank()) "Backup no Drive não configurado"
                 else "Último backup: ${if (s.lastBackupAt > 0) s.lastBackupAt.dateTime() else "—"}", Icons.Outlined.Backup, initiallyExpanded = s.backupUri.isBlank()) {
-                Text("O app não tem login próprio. O backup usa a conta Google do seu celular: escolha uma pasta no Google Drive " +
-                    "pelo seletor do Android e o app grava lá o arquivo calc3d-backup.json, automaticamente após cada alteração e uma vez por dia.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // conta Google (apenas informativo)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.AccountCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text("Conta Google", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(s.backupAccount.ifBlank { "não informada" }, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    TextButton(onClick = { askAccount() }) { Text(if (s.backupAccount.isBlank()) "Informar" else "Trocar") }
+                }
                 if (s.backupUri.isNotBlank()) {
                     Text("Arquivo: ${s.backupFileLabel.ifBlank { "calc3d-backup.json" }}", style = MaterialTheme.typography.bodyMedium)
                     if (s.lastBackupError.isNotBlank()) Text("Último erro: ${s.lastBackupError}", color = MaterialTheme.colorScheme.error,
@@ -165,11 +173,8 @@ fun SettingsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenPrint
                 Button(onClick = { chooseBackupFile.launch("calc3d-backup.json") }, Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.CloudUpload, null); Text(if (s.backupUri.isBlank()) "  Escolher pasta no Google Drive" else "  Trocar local do backup")
                 }
-                OutlinedButton(onClick = { useExistingBackupFile.launch(BackupMimeTypes) }, Modifier.fillMaxWidth()) {
-                    Text("Usar um backup existente como destino")
-                }
                 if (s.backupUri.isNotBlank()) {
-                    SwitchRow("Backup automático", "Após alterações e diariamente (com internet)", s.autoBackup) { v -> vm.updateSettings { it.copy(autoBackup = v) } }
+                    SwitchRow("Backup automático", "Todos os dias às 02:00 (quando houver internet)", s.autoBackup) { v -> vm.updateSettings { it.copy(autoBackup = v) } }
                     FilledTonalButton(onClick = vm::backupNow, Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Backup, null); Text("  Fazer backup agora") }
                 }
                 HorizontalDivider()

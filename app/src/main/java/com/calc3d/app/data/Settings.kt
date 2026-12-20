@@ -60,6 +60,8 @@ data class AppSettings(
     /** URI (Storage Access Framework) do arquivo de backup no Google Drive. */
     val backupUri: String = "",
     val backupFileLabel: String = "",
+    /** Conta Google informada para o backup (só para exibir). */
+    val backupAccount: String = "",
     val autoBackup: Boolean = true,
     val lastBackupAt: Long = 0,
     val lastBackupError: String = "",
