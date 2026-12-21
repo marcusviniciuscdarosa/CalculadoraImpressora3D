@@ -25,6 +25,8 @@ data class FilamentUse(
     val colorHex: String,
     val pricePerKg: Double,
     val grams: Double = 0.0,
+    /** true = cor informada à mão (editável); false = veio de 3MF/MakerWorld (travada). */
+    val manual: Boolean = false,
 )
 
 @Serializable

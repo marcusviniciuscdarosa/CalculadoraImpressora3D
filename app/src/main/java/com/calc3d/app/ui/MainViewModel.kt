@@ -44,6 +44,7 @@ import com.calc3d.app.util.ColorMatch
 import com.calc3d.app.util.ThreeMfImporter
 import com.calc3d.app.util.ThreeMfInfo
 import com.calc3d.app.util.parseHours
+import com.calc3d.app.ui.components.hmLabel
 import com.calc3d.app.util.toNum
 import com.calc3d.app.util.trimNum
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,8 @@ data class CalcState(
     /** ids das CORES escolhidas (grupos de cor) e gramas digitados por cor (modo por cor) */
     val selectedFilaments: List<Long> = emptyList(),
     val colorGrams: Map<Long, String> = emptyMap(),
+    /** Cores adicionadas à mão (gramas editáveis, podem ser removidas). */
+    val manualColors: Set<Long> = emptySet(),
     val accessoryIds: Set<Long> = emptySet(),
     /** Itens avulsos (não cadastrados) deste cálculo: nome + valor por peça. */
     val extraAccessories: List<AccessoryUse> = emptyList(),
@@ -92,6 +95,15 @@ sealed interface ScanState {
     data object Reading : ScanState
     data class Done(val guess: LabelGuess, val text: String) : ScanState
     data class Failed(val message: String) : ScanState
+}
+
+/** Leitura da tela "Slicing Result" do fatiador. */
+sealed interface SlicerScan {
+    data object Idle : SlicerScan
+    data object Reading : SlicerScan
+    /** colors: cor lida do quadradinho de cada filamento; suggested: cor cadastrada sugerida (id) */
+    data class Done(val result: com.calc3d.app.domain.SlicerResult, val colors: List<String?>, val suggested: List<Long?>) : SlicerScan
+    data class Failed(val message: String) : SlicerScan
 }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -157,7 +169,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val uses = s.selectedFilaments.mapNotNull { id ->
             byId[id]?.let { cs ->
                 FilamentUse(colorId = cs.color.id, label = cs.color.label, colorHex = cs.color.hex,
-                    pricePerKg = cs.pricePerKg ?: p.defaultPricePerKg, grams = s.colorGrams[id]?.toNum() ?: 0.0)
+                    pricePerKg = cs.pricePerKg ?: p.defaultPricePerKg, grams = s.colorGrams[id]?.toNum() ?: 0.0,
+                    manual = id in s.manualColors)
             }
         }
         return CalcInput(
@@ -211,6 +224,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Adiciona uma cor à mão (ou soma gramas se já estiver no projeto). */
+    fun addManualColor(id: Long, grams: Double = 0.0) = _calc.update {
+        val had = id in it.selectedFilaments
+        val g = (it.colorGrams[id]?.toNum() ?: 0.0) + grams
+        it.copy(selectedFilaments = if (had) it.selectedFilaments else it.selectedFilaments + id,
+            colorGrams = it.colorGrams + (id to (if (g > 0) g.trimNum() else "")),
+            manualColors = if (had) it.manualColors else it.manualColors + id,
+            filamentMode = FilamentMode.PER_COLOR)
+    }
+    fun setManualGrams(id: Long, text: String) = _calc.update {
+        if (id in it.manualColors) it.copy(colorGrams = it.colorGrams + (id to text)) else it
+    }
+    fun removeManualColor(id: Long) = _calc.update {
+        if (id !in it.manualColors) it else it.copy(selectedFilaments = it.selectedFilaments - id,
+            colorGrams = it.colorGrams - id, manualColors = it.manualColors - id)
+    }
+
+    /** Aplica o resultado lido da tela do fatiador: tempo e gramas por cor (como cores manuais). */
+    fun applySlicerResult(hours: Double?, grams: Map<Long, Double>) {
+        if (hours != null && hours > 0) _calc.update { it.copy(hours = com.calc3d.app.ui.components.hoursToText(hours)) }
+        grams.forEach { (id, g) -> addManualColor(id, g) }
+        toast("Fatiador: " + listOfNotNull(hours?.let { "tempo ${it.hmLabel()}" },
+            "${grams.size} cor(es), ${grams.values.sum().toInt()} g").joinToString(" • "))
+    }
+
     fun toggleFilament(id: Long) = _calc.update {
         val sel = if (id in it.selectedFilaments) it.selectedFilaments - id else it.selectedFilaments + id
         it.copy(selectedFilaments = sel,
@@ -261,6 +299,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             selectedFilaments = input.filaments.map { it.colorId }.filter { it > 0 }.distinct(),
             colorGrams = input.filaments.filter { it.colorId > 0 }.groupBy { it.colorId }
                 .mapValues { e -> e.value.sumOf { it.grams }.trimNum() },
+            manualColors = input.filaments.filter { it.manual && it.colorId > 0 }.map { it.colorId }.toSet(),
             accessoryIds = accessories.value.filter { a -> input.accessories.any { it.name == a.name } }.map { it.id }.toSet(),
             extraAccessories = input.accessories.filter { u -> accessories.value.none { it.name == u.name } },
             params = input.params.takeIf { sameDefaults(it, settings.value.params).not() },
@@ -402,6 +441,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         singleHours = input.singleHours.trimNum(), filamentMode = input.filamentMode,
         selectedFilaments = input.filaments.map { it.colorId }.filter { it > 0 }.distinct(),
         colorGrams = input.filaments.filter { it.colorId > 0 }.groupBy { it.colorId }.mapValues { e -> e.value.sumOf { it.grams }.trimNum() },
+            manualColors = input.filaments.filter { it.manual && it.colorId > 0 }.map { it.colorId }.toSet(),
         params = input.params.takeIf { sameDefaults(it, settings.value.params).not() },
         manualPrice = input.manualUnitPrice?.trimNum() ?: "",
     )
@@ -556,6 +596,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _calc.update { it.copy(selectedFilaments = it.selectedFilaments - c.id) }
     }
     fun addBrand(name: String) = viewModelScope.launch { repo.rememberBrand(name) }
+
+    // ---------- tela do fatiador ----------
+    private val _slicer = MutableStateFlow<SlicerScan>(SlicerScan.Idle)
+    val slicer = _slicer.asStateFlow()
+    fun clearSlicer() { _slicer.value = SlicerScan.Idle }
+    fun scanSlicer(uri: Uri) = viewModelScope.launch {
+        _slicer.value = SlicerScan.Reading
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val lines = LabelScanner.readLines(getApplication(), uri)
+                val res = com.calc3d.app.domain.SlicerResultParser.parse(lines)
+                val bmp = LabelScanner.decode(getApplication(), uri)
+                val hexes = res.filaments.map { f -> f.label?.let { l -> bmp?.let { LabelScanner.swatchColor(it, l) } } }
+                bmp?.recycle()
+                res to hexes
+            }
+        }.onSuccess { (res, hexes) ->
+            if (res.filaments.isEmpty()) {
+                _slicer.value = SlicerScan.Failed("Não encontrei a tabela de filamentos. Fotografe o painel “Slicing Result” inteiro, reto e nítido.")
+                return@onSuccess
+            }
+            val cand = summaries.value.filter { !it.color.archived }
+            val suggested = hexes.map { hex ->
+                hex?.let { h -> cand.minByOrNull { ColorMatch.distance(it.color.hex, h) + if (it.stockG > 0) 0.0 else 60.0 }?.color?.id }
+            }
+            _slicer.value = SlicerScan.Done(res, hexes, suggested)
+        }.onFailure { _slicer.value = SlicerScan.Failed("Não consegui ler a imagem: ${it.message}") }
+    }
 
     // ---------- foto da caixa ----------
     private val _scan = MutableStateFlow<ScanState>(ScanState.Idle)

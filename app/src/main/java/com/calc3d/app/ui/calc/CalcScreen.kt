@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.IconButton
@@ -380,6 +382,18 @@ private fun FilamentCard(
     val missing = colors.filter { (needs[it.color.id] ?: 0.0) > it.stockG + 0.5 }
     val ok = MaterialTheme.colorScheme.tertiary
     val bad = MaterialTheme.colorScheme.error
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var picking by remember { mutableStateOf(false) }
+    var showSlicer by remember { mutableStateOf(false) }
+    var slicerPhoto by remember { mutableStateOf<android.net.Uri?>(null) }
+    val takeSlicer = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { okShot ->
+        if (okShot) slicerPhoto?.let { vm.scanSlicer(it); showSlicer = true }
+    }
+    val pickSlicer = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { vm.scanSlicer(it); showSlicer = true }
+    }
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -416,10 +430,11 @@ private fun FilamentCard(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             if (colors.isEmpty()) {
-                Text("Importe um .3mf ou um link do MakerWorld para ver aqui as cores necessárias e o estoque de cada uma.",
+                Text("Importe um .3mf, um link do MakerWorld, fotografe a tela do fatiador ou adicione as cores à mão.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             colors.forEach { cs ->
+                val manual = cs.color.id in s.manualColors
                 val need = needs[cs.color.id] ?: 0.0
                 val short = need > cs.stockG + 0.5
                 val after = cs.stockG - need
