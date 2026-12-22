@@ -229,6 +229,10 @@ data class Quote(
     fun items(): List<QuoteItem> = runCatching { AppJson.decodeFromString<List<QuoteItem>>(itemsJson) }.getOrElse { emptyList() }
 }
 
+/** Item sem imagem própria usa a imagem atual do projeto dele. [projectImages]: id do projeto → imagem. */
+fun List<QuoteItem>.withImages(projectImages: Map<Long, String>): List<QuoteItem> =
+    map { if (it.imageUrl.isBlank()) it.copy(imageUrl = projectImages[it.projectId].orEmpty()) else it }
+
 fun List<QuoteItem>.toJson(): String = AppJson.encodeToString(this)
 
 class Converters {

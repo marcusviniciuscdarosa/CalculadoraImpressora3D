@@ -125,7 +125,7 @@ fun FilamentsScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpenColo
         }
         if (summaries.isEmpty()) item {
             EmptyState(Icons.Outlined.Palette, "Nenhuma cor",
-                "Toque em + Rolo para cadastrar. Dá para preencher tirando uma foto da caixa.")
+                "Toque em + Rolo para cadastrar. Dá para preencher com uma foto da caixa ou importar a nota da compra (XML ou PDF).")
         }
         items(shown, key = { it.color.id }) { cs -> ColorCard(cs) { onOpenColor(cs.color.id) } }
         if (summaries.any { it.color.archived }) item {
@@ -366,7 +366,7 @@ fun RollDialog(vm: MainViewModel, edit: RollEdit, onDismiss: () -> Unit) {
                     HorizontalDivider()
                 }
 
-                if (colorLocked || r != null) {
+                if (colorLocked) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ColorDot(hex, 28)
                         Text("  $colorName · ${Materials.join(material, finish)}", style = MaterialTheme.typography.titleSmall)
@@ -381,10 +381,16 @@ fun RollDialog(vm: MainViewModel, edit: RollEdit, onDismiss: () -> Unit) {
                         Materials.finishes.forEach { f -> FilterChip(finish == f, { finish = f }, { Text(f) }) }
                     }
                     ColorNameField(colorName, hex, { n, h -> colorName = n; hex = h }, existing = sameGroup)
-                    sameGroup.firstOrNull { it.color.name.equals(colorName.trim(), true) }?.let {
-                        Text("Vai para a cor existente “${it.color.label}” (${it.activeRolls.size} rolo(s), ${it.stockG.toInt()} g).",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    val target = summaries.firstOrNull { it.color.key() == com.calc3d.app.data.colorKey(material, finish, colorName) }
+                    val others = if (r == null) 0 else summaries.firstOrNull { it.color.id == r.colorId }?.rolls?.count { it.id != r.id } ?: 0
+                    val hint = when {
+                        target != null && (r == null || target.color.id != r.colorId) ->
+                            "Vai para a cor existente “${target.color.label}” (${target.activeRolls.size} rolo(s), ${target.stockG.toInt()} g)."
+                        target == null && others > 0 && colorName.isNotBlank() ->
+                            "Só este rolo muda: vai para uma cor nova. Em “${c?.label}” continua(m) $others rolo(s)."
+                        else -> null
                     }
+                    hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
 
                 BrandField(brand, { brand = it }, brands.map { it.name })

@@ -157,14 +157,35 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // com cores importadas, o plástico é a soma das cores (não editável)
-                        val perColor = s.selectedFilaments.isNotEmpty() && vm.buildInput().filaments.sumOf { it.grams } > 0
+                        // com cores, o plástico é a soma delas: importadas travam o campo; se todas são manuais
+                        // (à mão ou da captura), mudar o total redistribui os gramas na mesma proporção
+                        val colorSum = vm.buildInput().filaments.sumOf { it.grams }
+                        val perColor = s.selectedFilaments.isNotEmpty() && colorSum > 0
+                        val allManual = s.selectedFilaments.isNotEmpty() && s.selectedFilaments.all { it in s.manualColors }
+                        var totalEdit by remember { mutableStateOf<TotalEdit?>(null) }
+                        // vale só enquanto ninguém mais mexeu nos gramas (nova captura, cor removida, outro projeto…)
+                        val editing = totalEdit?.takeIf { it.written == s.colorGrams }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             HeroField(
                                 label = if (tray) "Plástico bandeja" else "Plástico",
-                                value = if (perColor) r.let { vm.buildInput().filaments.sumOf { it.grams }.trimNum() } else s.grams,
-                                onChange = { v -> if (!perColor) vm.edit { it.copy(grams = v) } },
-                                suffix = "g", icon = Icons.Outlined.Scale, modifier = Modifier.weight(1f),
+                                value = editing?.text ?: if (perColor) colorSum.trimNum() else s.grams,
+                                onChange = { v ->
+                                    if (editing != null || (perColor && allManual)) {
+                                        val base = editing?.base ?: s.selectedFilaments.associateWith { s.colorGrams[it]?.toNum() ?: 0.0 }
+                                        val split = com.calc3d.app.domain.GramsSplit.scale(base, v.toNum() ?: 0.0).mapValues { it.value.trimNum() }
+                                        totalEdit = TotalEdit(v, base, s.colorGrams + split)
+                                        vm.setManualGrams(split)
+                                    } else if (!perColor) vm.edit { it.copy(grams = v) }
+                                },
+                                enabled = editing != null || !perColor || allManual,
+                                suffix = "g", icon = Icons.Outlined.Scale,
+                                modifier = Modifier.weight(1f).onFocusChanged { f ->
+                                    if (!f.hasFocus) {
+                                        // saiu com o campo vazio: volta aos gramas de antes, para não perder a proporção
+                                        if (editing != null && (editing.text.toNum() ?: 0.0) <= 0) vm.setManualGrams(editing.base.mapValues { it.value.trimNum() })
+                                        totalEdit = null
+                                    }
+                                },
                                 hint = if (perColor) "soma das cores" else "do fatiador",
                             )
                             com.calc3d.app.ui.components.TimeField(s.hours, { v -> vm.edit { it.copy(hours = v) } },
@@ -366,9 +387,13 @@ private fun ResultBar(r: CalcResult, tray: Boolean) {
     }
 }
 
+/** Edição do total de plástico: texto digitado, gramas de antes (proporção) e o que foi gravado nas cores. */
+private data class TotalEdit(val text: String, val base: Map<Long, Double>, val written: Map<Long, String>)
+
 /**
  * Painel "Cores do projeto": mostra todas as cores que a impressão vai usar e se há estoque.
- * Cores e gramas vêm do 3MF / MakerWorld e não são editadas aqui; "Padrão" só desativa a lista (nada se perde).
+ * Cores do 3MF / MakerWorld são travadas; as adicionadas à mão ou lidas do fatiador têm gramas editáveis e podem ser
+ * removidas. "Padrão" só desativa a lista (nada se perde).
  */
 @Composable
 private fun FilamentCard(
@@ -384,8 +409,8 @@ private fun FilamentCard(
     val bad = MaterialTheme.colorScheme.error
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var picking by remember { mutableStateOf(false) }
-    var showSlicer by remember { mutableStateOf(false) }
-    var slicerPhoto by remember { mutableStateOf<android.net.Uri?>(null) }
+    var showSlicer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var slicerPhoto by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val takeSlicer = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { okShot ->
         if (okShot) slicerPhoto?.let { vm.scanSlicer(it); showSlicer = true }
@@ -402,7 +427,7 @@ private fun FilamentCard(
                 Icon(Icons.Outlined.Palette, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text("Cores do projeto", style = MaterialTheme.typography.titleMedium)
-                    Text(if (colors.isEmpty()) "nenhuma cor importada" else "${colors.size} cor(es) • ${needs.values.sum().toInt()} g no total",
+                    Text(if (colors.isEmpty()) "nenhuma cor no projeto" else "${colors.size} cor(es) • ${needs.values.sum().toInt()} g no total",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (colors.isNotEmpty()) {
@@ -413,6 +438,38 @@ private fun FilamentCard(
                             tint = if (good) ok else bad, modifier = Modifier.size(16.dp))
                         Text(if (good) " Estoque OK" else " Falta ${missing.size}", style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold, color = if (good) ok else bad)
+                    }
+                }
+            }
+
+            // adicionar cores: à mão ou pela tela do fatiador
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(onClick = { picking = true }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Text(" Cor", maxLines = 1)
+                }
+                Box(Modifier.weight(1f)) {
+                    var menu by remember { mutableStateOf(false) }
+                    FilledTonalButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Outlined.Image, "Adicionar pela imagem do fatiador", Modifier.size(20.dp))
+                    }
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Fotografar o fatiador") }, leadingIcon = { Icon(Icons.Outlined.CameraAlt, null) },
+                            onClick = {
+                                menu = false
+                                val uri = com.calc3d.app.util.LabelScanner.newPhotoUri(ctx)
+                                slicerPhoto = uri
+                                runCatching { takeSlicer.launch(uri) }.onFailure { vm.toast("Não consegui abrir a câmera") }
+                            })
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Escolher da galeria") }, leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                            onClick = {
+                                menu = false
+                                pickSlicer.launch(androidx.activity.result.PickVisualMediaRequest(
+                                    androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            })
                     }
                 }
             }
@@ -445,10 +502,16 @@ private fun FilamentCard(
                         ColorDot(cs.color.hex, 34)
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text(cs.color.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(cs.color.materialLabel, style = MaterialTheme.typography.bodySmall,
+                            Text(cs.color.materialLabel + if (manual) " • manual" else "", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        if (manual) {
+                            NumField("gramas", s.colorGrams[cs.color.id] ?: "", { vm.setManualGrams(cs.color.id, it) },
+                                Modifier.width(116.dp), suffix = "g")
+                            IconButton(onClick = { vm.removeManualColor(cs.color.id) }) {
+                                Icon(Icons.Outlined.Close, "Remover ${cs.color.name}")
+                            }
+                        } else Column(horizontalAlignment = Alignment.End) {
                             Text("${need.toInt()} g", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text("necessários", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -472,6 +535,41 @@ private fun FilamentCard(
             }
         }
     }
+
+    if (picking) ManualColorDialog(
+        options = summaries.filter { !it.color.archived && it.color.id !in s.selectedFilaments }
+            .sortedBy { com.calc3d.app.domain.ColorNames.normalize(it.color.label) },
+        onPick = { vm.addManualColor(it); picking = false },
+        onDismiss = { picking = false },
+    )
+    if (showSlicer) SlicerResultDialog(vm) { showSlicer = false }
+}
+
+/** Lista das cores cadastradas que ainda não estão no projeto: círculo, nome, material e estoque. */
+@Composable
+private fun ManualColorDialog(options: List<com.calc3d.app.data.ColorSummary>, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Adicionar cor") },
+        text = {
+            if (options.isEmpty()) Text("Não há outra cor cadastrada para adicionar.")
+            else LazyColumn {
+                items(options.size) { i ->
+                    val o = options[i]
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPick(o.color.id) }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        ColorDot(o.color.hex, 30)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(o.color.name, style = MaterialTheme.typography.titleSmall)
+                            Text("${o.color.materialLabel} • ${o.stockG.toInt()} g em estoque", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 private val BarColors = listOf(

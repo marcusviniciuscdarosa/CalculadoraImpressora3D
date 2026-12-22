@@ -17,6 +17,12 @@ class QuoteMathTest {
         assertEquals(45.0, t.profit, 1e-9)
     }
 
+    @Test fun itemSemImagemUsaADoProjeto() {
+        fun item(img: String, project: Long?) = QuoteItem(projectId = project, name = "x", imageUrl = img, unitCost = 1.0, unitPrice = 2.0)
+        val out = listOf(item("a.jpg", 1), item("", 1), item("", 2), item("", null)).withImages(mapOf(1L to "p.jpg"))
+        assertEquals(listOf("a.jpg", "p.jpg", "", ""), out.map { it.imageUrl })
+    }
+
     @Test fun avisoDeEstoqueDeInsumo() {
         assertTrue(Accessory(name = "Argola", cost = 0.27, stockQty = 5.0, lowStock = 10.0).isLow)
         assertFalse(Accessory(name = "Argola", cost = 0.27, stockQty = 50.0, lowStock = 10.0).isLow)

@@ -62,6 +62,7 @@ import com.calc3d.app.data.Quote
 import com.calc3d.app.data.QuoteMath
 import com.calc3d.app.data.QuoteStatus
 import com.calc3d.app.data.toJson
+import com.calc3d.app.data.withImages
 import com.calc3d.app.ui.MainViewModel
 import com.calc3d.app.ui.components.EmptyState
 import com.calc3d.app.ui.components.NumField
@@ -93,6 +94,8 @@ fun statusColor(s: QuoteStatus): Color = when (s) {
 fun QuotesScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpen: (Long) -> Unit, onNew: () -> Unit) {
     val quotes by vm.quotes.collectAsState()
     val settings by vm.settings.collectAsState()
+    val projects by vm.projects.collectAsState()
+    val projectImages = remember(projects) { projects.associate { it.id to it.imageUrl } }
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val shown = quotes.filter { (filter == null || it.status.name == filter) && it.clientName.contains(query.trim(), true) }
@@ -126,10 +129,10 @@ fun QuotesScreen(vm: MainViewModel, contentPadding: PaddingValues, onOpen: (Long
         }
         items(shown, key = { it.id }) { q ->
             val t = QuoteMath.totals(q, settings)
-            val items = q.items()
+            val items = q.items().withImages(projectImages)
             Card(onClick = { onOpen(q.id) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ProjectImage(items.firstOrNull()?.imageUrl ?: "", Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
+                    ProjectImage(items.firstOrNull { it.imageUrl.isNotBlank() }?.imageUrl ?: "", Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
                     Column(Modifier.weight(1f)) {
                         Text(q.clientName, style = MaterialTheme.typography.titleMedium)
                         Text(items.joinToString(" • ") { "${it.qty}× ${it.name}" }.ifBlank { "Sem itens" },
@@ -173,6 +176,25 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
     var confirmDelete by remember { mutableStateOf(false) }
     val items = q.items()
     val t = QuoteMath.totals(q, settings)
+    // só para mostrar e enviar: não altera o orçamento
+    val withPhotos = items.withImages(remember(projects) { projects.associate { it.id to it.imageUrl } })
+    var preparing by remember { mutableStateOf(false) }
+    var failed by remember(quoteId) { mutableStateOf(emptyList<String>()) }
+    // sem imagem cadastrada ou que não abriu no último envio
+    val missing = withPhotos.filter { it.imageUrl.isBlank() || it.name in failed }.map { it.name }.distinct()
+    fun send(mime: String, pkg: String?, make: suspend (Quote) -> QuoteExporter.Images) {
+        preparing = true
+        scope.launch {
+            try {
+                val out = withContext(Dispatchers.IO) { make(q.copy(itemsJson = withPhotos.toJson())) }
+                failed = out.missing
+                QuoteExporter.share(ctx, out.files, mime, pkg)
+                if (pkg != null && q.status == QuoteStatus.DRAFT) draft = (draft ?: q).copy(status = QuoteStatus.SENT)
+            } catch (e: java.io.IOException) {
+                vm.toast("Não consegui preparar o orçamento: ${e.message}")
+            } finally { preparing = false }
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(contentPadding)) {
     LazyColumn(
@@ -208,7 +230,7 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
             var priceText by remember(quoteId, i, items.size) { mutableStateOf(it0.unitPrice.trimNum()) }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ProjectImage(it0.imageUrl, Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)))
+                    ProjectImage(withPhotos[i].imageUrl, Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)))
                     Column(Modifier.weight(1f)) {
                         Text(it0.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                         Text("custo ${it0.unitCost.brl()}/un", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -270,19 +292,20 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
             Spacer(Modifier.size(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = {
-                    scope.launch {
-                        val f = withContext(Dispatchers.IO) { QuoteExporter.png(ctx, q, settings) }
-                        QuoteExporter.share(ctx, f, "image/png", "com.whatsapp")
-                        if (q.status == QuoteStatus.DRAFT) draft = q.copy(status = QuoteStatus.SENT)
-                    }
-                }, Modifier.weight(1f)) { Icon(Icons.Outlined.Image, null); Text(" Imagem") }
+                    send("image/*", "com.whatsapp") { QuoteExporter.images(ctx, it, settings) }
+                }, Modifier.weight(1f), enabled = !preparing) {
+                    Icon(Icons.Outlined.Image, null); Text(if (items.size > 1) " Imagens" else " Imagem")
+                }
                 FilledTonalButton(onClick = {
-                    scope.launch {
-                        val f = withContext(Dispatchers.IO) { QuoteExporter.pdf(ctx, q, settings) }
-                        QuoteExporter.share(ctx, f, "application/pdf")
-                    }
-                }, Modifier.weight(1f)) { Icon(Icons.Outlined.PictureAsPdf, null); Text(" PDF") }
+                    send("application/pdf", null) { QuoteExporter.pdf(ctx, it, settings) }
+                }, Modifier.weight(1f), enabled = !preparing) { Icon(Icons.Outlined.PictureAsPdf, null); Text(" PDF") }
             }
+            if (preparing) Text("Preparando as imagens…", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (items.size > 1) Text("Imagens: o resumo com o total e uma foto por item, enviados juntos.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (missing.isNotEmpty() && !preparing) Text("Sem imagem: ${missing.joinToString()}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.size(8.dp))
             OutlinedButton(onClick = {
                 QuoteExporter.openWhatsApp(ctx, q.clientPhone, QuoteExporter.whatsappText(q, settings))

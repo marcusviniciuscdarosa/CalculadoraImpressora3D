@@ -151,19 +151,49 @@ class Repository(private val ctx: Context) {
         return c.copy(id = db.colors().upsert(c))
     }
 
-    /** Salva um rolo dentro do grupo de cor (cria a cor e a marca se forem novas). */
+    /**
+     * Salva um rolo dentro do grupo de cor (cria a cor e a marca se forem novas).
+     * Na edição, trocar material, acabamento ou cor muda o rolo de grupo. Se ele era o único do grupo e o destino
+     * ainda não existe, o próprio grupo é corrigido, e os projetos que usam a cor continuam ligados a ela.
+     */
     suspend fun saveRoll(roll: Filament, material: String, finish: String, colorName: String, hex: String): Filament {
         val saved = db.withTransaction {
-            val color = colorFor(material, finish, colorName, hex)
-            if (color.hex != hex) db.colors().upsert(color.copy(hex = hex))
+            val key = colorKey(material, finish, colorName)
+            val target = db.colors().all().firstOrNull { it.key() == key }
+            val old = if (roll.id != 0L) db.colors().get(roll.colorId) else null
+            val alone = old != null && db.filaments().byColor(old.id).none { it.id != roll.id }
+            val color = when {
+                old != null && alone && (target == null || target.id == old.id) ->
+                    old.copy(material = material, finish = finish, name = colorName.trim(), hex = hex).also { if (it != old) db.colors().upsert(it) }
+                // outra cor já cadastrada mantém o tom salvo nela
+                else -> colorFor(material, finish, colorName, hex)
+            }
+            // grupo antigo ficou sem rolos: arquiva (não apaga, pois projetos podem usar)
+            if (old != null && alone && old.id != color.id) db.colors().upsert(old.copy(archived = true))
             rememberBrand(roll.brand)
-            val r = roll.copy(colorId = color.id, material = color.materialLabel, colorName = color.name, colorHex = hex,
+            val r = roll.copy(colorId = color.id, material = color.materialLabel, colorName = color.name, colorHex = color.hex,
                 purchasedAt = if (roll.purchasedAt == 0L && roll.id == 0L) System.currentTimeMillis() else roll.purchasedAt)
             val id = db.filaments().upsert(r)
             if (r.id == 0L) r.copy(id = id) else r
         }
         recalcProjects()
         return saved
+    }
+
+    /** Cadastra vários rolos de uma vez (nota de compra). Cor já existente mantém o tom salvo. */
+    suspend fun addRolls(rolls: List<Pair<com.calc3d.app.domain.RollDraft, Double>>, purchasedAt: Long, note: String) {
+        db.withTransaction {
+            rolls.forEach { (d, pricePerKg) ->
+                val color = colorFor(d.material, d.finish, d.colorName, d.hex)
+                rememberBrand(d.brand)
+                repeat(d.rolls) {
+                    db.filaments().upsert(Filament(brand = d.brand.trim(), material = color.materialLabel, colorName = color.name,
+                        colorHex = color.hex, pricePerKg = pricePerKg, spoolWeightG = d.spoolG, remainingG = d.spoolG,
+                        colorId = color.id, purchasedAt = purchasedAt, note = note))
+                }
+            }
+        }
+        recalcProjects()
     }
 
     suspend fun saveColor(c: FilamentColor) {

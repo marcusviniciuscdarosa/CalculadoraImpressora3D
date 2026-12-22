@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Palette
@@ -168,12 +169,15 @@ fun AppRoot(vm: MainViewModel) {
     var rollEdit by remember { mutableStateOf<RollEdit?>(null) }
     var importLink by remember { mutableStateOf(false) }
     var newMenu by remember { mutableStateOf(false) }
+    var rollMenu by remember { mutableStateOf(false) }
     var newProjectIn by remember { mutableStateOf<Long?>(null) }   // coleção do novo projeto (0 = nenhuma)
     var newCollection by remember { mutableStateOf(false) }
     var importCollection by remember { mutableStateOf<String?>(null) }
     var syncAll by remember { mutableStateOf(false) }   // link inicial (vazio = colar)
 
     val open3mf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::open3mf) }
+
+    val openDanfe = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::readDanfe) }
 
     LaunchedEffect(toast) { toast?.let { snackbar.showSnackbar(it); vm.toastShown() } }
     LaunchedEffect(pending3mf) { if (pending3mf != null && route != "calc") nav.goTab("calc") }
@@ -214,8 +218,17 @@ fun AppRoot(vm: MainViewModel) {
         },
         floatingActionButton = {
             when (route) {
-                "filaments" -> ExtendedFloatingActionButton(onClick = { rollEdit = RollEdit() },
-                    icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Rolo") })
+                "filaments" -> Box {
+                    ExtendedFloatingActionButton(onClick = { rollMenu = true },
+                        icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Rolo") })
+                    DropdownMenu(rollMenu, { rollMenu = false }) {
+                        DropdownMenuItem(text = { Text("Adicionar manualmente") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                            onClick = { rollMenu = false; rollEdit = RollEdit() })
+                        // qualquer tipo: alguns celulares não reconhecem o .xml e o deixariam cinza na lista
+                        DropdownMenuItem(text = { Text("Importar DANFE") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, null) },
+                            onClick = { rollMenu = false; openDanfe.launch(arrayOf("*/*")) })
+                    }
+                }
                 "quotes" -> ExtendedFloatingActionButton(onClick = { newQuoteDialog = true },
                     icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Orçamento") })
                 "portfolio", "collection/{id}" -> Box {
@@ -313,6 +326,7 @@ fun AppRoot(vm: MainViewModel) {
         SharedLinkDialog(vm, url, onCalculate = { nav.goTab("calc") }, onSaved = { id -> nav.navigate("project/$id") })
     }
     rollEdit?.let { e -> RollDialog(vm, e, onDismiss = { rollEdit = null }) }
+    com.calc3d.app.ui.filaments.ImportDanfeDialog(vm)
     if (importLink) com.calc3d.app.ui.calc.ImportLinkDialog(vm, onDismiss = { importLink = false })
     newProjectIn?.let { col ->
         com.calc3d.app.ui.portfolio.NewProjectDialog(vm, "", col, onDismiss = { newProjectIn = null },

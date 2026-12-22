@@ -86,9 +86,11 @@ fun NumField(
 fun HeroField(
     label: String, value: String, onChange: (String) -> Unit, suffix: String, icon: ImageVector,
     modifier: Modifier = Modifier, hint: String? = null, keyboard: KeyboardType = KeyboardType.Decimal,
+    enabled: Boolean = true,
 ) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = modifier,
+        value = value, onValueChange = onChange, modifier = modifier, enabled = enabled,
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(disabledTextColor = MaterialTheme.colorScheme.onSurface),
         label = { Text(label) },
         leadingIcon = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
         suffix = { Text(suffix, style = MaterialTheme.typography.titleMedium) },

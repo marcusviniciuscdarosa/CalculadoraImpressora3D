@@ -32,14 +32,16 @@ APK em `app/build/outputs/apk/release/app-release.apk`. Testes do motor de cálc
   e o preço, custo e lucro ficam fixos no rodapé. Energia, potência, falha, amortização e mão de obra ficam recolhidos.
 - **Peça única ou bandeja**: na bandeja, o custo é dividido pelas peças e comparado com a peça impressa sozinha
   (economia por peça, % e total do lote).
-- **Filamentos**: marca, material, cor, R$/kg e estoque do rolo. No cálculo: preço padrão, **média** das cores escolhidas
+- **Filamentos**: marca, material, cor, R$/kg e estoque do rolo. *+ Rolo → Importar DANFE* cadastra os rolos da nota
+  (XML ou PDF), com frete, impostos e desconto rateados em proporção ao valor de cada item. No cálculo: preço padrão, **média** das cores escolhidas
   ou **gramas por cor**.
 - **Importar `.gcode.3mf`** (Bambu Studio/Orca): lê tempo, peso, gramas por cor e miniatura, e associa as cores aos
   filamentos cadastrados. Também abre pelo *Compartilhar* de outro app.
 - **Portfólio** em galeria com busca, imagem (MakerWorld, 3MF ou galeria) e link do MakerWorld.
   No app ou site do MakerWorld: *Compartilhar → Calculadora 3D* cria o projeto.
 - **Orçamentos** por cliente: vários itens, quantidade, desconto (manual ou automático por quantidade), frete,
-  arredondamento, status (rascunho → enviado → aprovado → produzido → entregue). Envio como imagem ou PDF, ou
+  arredondamento, status (rascunho → enviado → aprovado → produzido → entregue). Envio como imagem ou PDF com a foto
+  de cada item (com vários itens, o resumo e uma foto por item vão juntos, para o WhatsApp agrupar em álbum), ou
   mensagem de texto no WhatsApp. Marcar como *Produzido* dá baixa no estoque de filamento.
 - **Configurações**: backup no Google Drive com a conta Google do celular, restauração, CSV, importação das 30
   simulações da planilha/Access, padrões de cálculo, acessórios e marketplaces (Shopee e Mercado Livre,

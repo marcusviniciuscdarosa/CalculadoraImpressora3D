@@ -21,8 +21,8 @@ android {
         applicationId = "com.calc3d.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.12.0"
+        versionCode = 19
+        versionName = "1.14.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -77,6 +77,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // OCR no aparelho via Google Play Services (modelo baixado sob demanda, APK continua pequeno)
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // texto do PDF da DANFE
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
 }

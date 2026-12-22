@@ -35,9 +35,14 @@ import com.calc3d.app.domain.FilamentMode
 import com.calc3d.app.domain.FilamentUse
 import com.calc3d.app.domain.PrintMode
 import com.calc3d.app.domain.BoxLabelParser
+import com.calc3d.app.domain.Danfe
+import com.calc3d.app.domain.DanfeException
+import com.calc3d.app.domain.DanfeParser
 import com.calc3d.app.domain.LabelGuess
+import com.calc3d.app.domain.RollDraft
 import com.calc3d.app.domain.Materials
 import com.calc3d.app.domain.ColorNames
+import com.calc3d.app.util.DanfeReader
 import com.calc3d.app.util.LabelScanner
 import com.calc3d.app.util.BackupWorker
 import com.calc3d.app.util.ColorMatch
@@ -95,6 +100,15 @@ sealed interface ScanState {
     data object Reading : ScanState
     data class Done(val guess: LabelGuess, val text: String) : ScanState
     data class Failed(val message: String) : ScanState
+}
+
+/** Leitura da nota de compra (XML ou PDF da DANFE). */
+sealed interface DanfeState {
+    data object Idle : DanfeState
+    data object Reading : DanfeState
+    /** duplicates: rolos já cadastrados com esta mesma nota */
+    data class Done(val danfe: Danfe, val drafts: List<RollDraft>, val duplicates: Int) : DanfeState
+    data class Failed(val message: String) : DanfeState
 }
 
 /** Leitura da tela "Slicing Result" do fatiador. */
@@ -235,6 +249,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun setManualGrams(id: Long, text: String) = _calc.update {
         if (id in it.manualColors) it.copy(colorGrams = it.colorGrams + (id to text)) else it
+    }
+    /** Grava de uma vez os gramas das cores manuais (edição do total de plástico). */
+    fun setManualGrams(grams: Map<Long, String>) = _calc.update {
+        it.copy(colorGrams = it.colorGrams + grams.filterKeys { id -> id in it.manualColors })
     }
     fun removeManualColor(id: Long) = _calc.update {
         if (id !in it.manualColors) it else it.copy(selectedFilaments = it.selectedFilaments - id,
@@ -596,6 +614,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _calc.update { it.copy(selectedFilaments = it.selectedFilaments - c.id) }
     }
     fun addBrand(name: String) = viewModelScope.launch { repo.rememberBrand(name) }
+
+    // ---------- nota de compra (DANFE) ----------
+    private val _danfe = MutableStateFlow<DanfeState>(DanfeState.Idle)
+    val danfe = _danfe.asStateFlow()
+    private var danfeJob: kotlinx.coroutines.Job? = null
+    fun clearDanfe() { danfeJob?.cancel(); _danfe.value = DanfeState.Idle }
+    private fun danfeNote(nf: Danfe) = if (nf.number.isBlank()) "DANFE" else "NF-e ${nf.number}"
+    fun readDanfe(uri: Uri) {
+        danfeJob?.cancel()
+        _danfe.value = DanfeState.Reading
+        danfeJob = viewModelScope.launch {
+            _danfe.value = try {
+                val nf = withContext(Dispatchers.IO) { DanfeReader.read(getApplication(), uri) }
+                val same = Regex(Regex.escape(danfeNote(nf)) + "(?!\\d)")
+                val dup = if (nf.number.isBlank()) 0 else filaments.value.count { same.containsMatchIn(it.note) }
+                DanfeState.Done(nf, DanfeParser.drafts(nf, brands.value.map { it.name }), dup)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: DanfeException) {
+                DanfeState.Failed(e.message.orEmpty())
+            } catch (e: Exception) {
+                DanfeState.Failed("Não consegui ler a nota: ${e.message}")
+            }
+        }
+    }
+    /** rolls: itens escolhidos com o preço por kg já com todos os custos da nota. */
+    fun importDanfe(nf: Danfe, rolls: List<Pair<RollDraft, Double>>) {
+        _danfe.value = DanfeState.Idle // fecha já, para um segundo toque não duplicar
+        viewModelScope.launch {
+            repo.addRolls(rolls, nf.issuedAt.takeIf { it > 0 } ?: System.currentTimeMillis(), danfeNote(nf))
+            changed()
+            toast("${rolls.sumOf { it.first.rolls }} rolo(s) adicionado(s) da nota ${nf.number}".trim())
+        }
+    }
 
     // ---------- tela do fatiador ----------
     private val _slicer = MutableStateFlow<SlicerScan>(SlicerScan.Idle)
