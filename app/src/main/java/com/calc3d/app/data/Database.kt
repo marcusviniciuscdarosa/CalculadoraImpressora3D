@@ -119,7 +119,7 @@ interface QuoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAll(l: List<Quote>)
 }
 
-@Database(entities = [Filament::class, FilamentColor::class, Brand::class, ProjectCollection::class, Printer::class, PrintJob::class, Accessory::class, Project::class, Quote::class], version = 7, exportSchema = true)
+@Database(entities = [Filament::class, FilamentColor::class, Brand::class, ProjectCollection::class, Printer::class, PrintJob::class, Accessory::class, Project::class, Quote::class], version = 8, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun filaments(): FilamentDao
@@ -136,7 +136,7 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile private var instance: AppDatabase? = null
         fun get(ctx: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "calc3d.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build().also { instance = it }
         }
     }
@@ -191,5 +191,12 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `accessories` ADD COLUMN `stockQty` REAL")
         db.execSQL("ALTER TABLE `accessories` ADD COLUMN `lowStock` REAL NOT NULL DEFAULT 0")
+    }
+}
+
+/** v7 -> v8: expectativa de entrega do orçamento. */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `quotes` ADD COLUMN `deliveryAt` INTEGER NOT NULL DEFAULT 0")
     }
 }

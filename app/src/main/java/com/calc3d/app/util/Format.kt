@@ -22,6 +22,21 @@ fun Double.trimNum(): String {
 fun Long.date(): String = dateFmt.format(Date(this))
 fun Long.dateTime(): String = dateTimeFmt.format(Date(this))
 
+/**
+ * Valor em reais para mostrar no campo fora da edição: "1234,5" vira "1.234,50".
+ * Sempre 2 casas; tarifas digitadas com mais (0,9741) mantêm até 4, para a tela não esconder o valor usado.
+ */
+fun formatMoneyText(text: String): String {
+    val n = text.toNum() ?: return text
+    return java.text.DecimalFormat("#,##0.00##", java.text.DecimalFormatSymbols(PtBr)).format(n)
+}
+
+/** O calendário do Material trabalha em UTC; o app guarda o meio-dia local, para a data não mudar com o fuso. */
+fun Long.pickerToLocal(): Long = java.time.Instant.ofEpochMilli(this).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+    .atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+fun Long.localToPicker(): Long = java.time.Instant.ofEpochMilli(this).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    .atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+
 /** Converte texto digitado (vírgula ou ponto) em número. */
 fun String.toNum(): Double? {
     val t = trim().replace(" ", "")

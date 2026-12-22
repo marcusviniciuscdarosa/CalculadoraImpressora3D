@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import com.calc3d.app.util.formatMoneyText
 import java.io.File
 
 fun parseColor(hex: String): Color = runCatching {
@@ -62,16 +63,27 @@ fun ColorDot(hex: String, size: Int = 18) {
     )
 }
 
-/** Campo numérico compacto (parâmetros discretos). */
+/**
+ * Campo numérico compacto (parâmetros discretos). Em edição mostra só o que foi digitado; fora dela, o valor.
+ * Campos em reais ([money]) mostram as casas decimais ao sair: "12" vira "12,00".
+ */
 @Composable
 fun NumField(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
     suffix: String? = null, decimal: Boolean = true, supporting: String? = null,
     keyboard: KeyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number,
     enabled: Boolean = true,
+    money: Boolean = suffix?.startsWith("R$") == true || label.startsWith("R$"),
 ) {
+    var focused by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(value) }
     OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = modifier, enabled = enabled,
+        value = if (focused) text else if (money) formatMoneyText(value) else value,
+        onValueChange = { text = it; onChange(it) }, enabled = enabled,
+        modifier = modifier.onFocusChanged { f ->
+            if (f.isFocused && !focused) text = value
+            focused = f.isFocused
+        },
         label = { Text(label, maxLines = 1) },
         suffix = suffix?.let { { Text(it) } },
         supportingText = supporting?.let { { Text(it) } },

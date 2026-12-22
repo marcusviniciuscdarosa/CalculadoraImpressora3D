@@ -225,6 +225,8 @@ data class Quote(
     val updatedAt: Long = System.currentTimeMillis(),
     /** Impressora que produziu o pedido (0 = a padrão). */
     @ColumnInfo(defaultValue = "0") val printerId: Long = 0,
+    /** Expectativa de entrega (0 = não informada). */
+    @ColumnInfo(defaultValue = "0") val deliveryAt: Long = 0,
 ) {
     fun items(): List<QuoteItem> = runCatching { AppJson.decodeFromString<List<QuoteItem>>(itemsJson) }.getOrElse { emptyList() }
 }

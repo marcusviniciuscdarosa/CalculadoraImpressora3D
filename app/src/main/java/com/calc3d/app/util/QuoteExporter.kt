@@ -30,7 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/** Gera o orçamento como imagem (PNG, ótimo para WhatsApp) e PDF. */
+/** Gera o PDF do orçamento e as fotos dos itens, e abre o envio. */
 object QuoteExporter {
     private const val W = 1080f
     private const val PAD = 64f
@@ -128,12 +128,13 @@ object QuoteExporter {
         if (t.shipping > 0.004) line("Frete / entrega", t.shipping.brl())
         y += 16f
         line("TOTAL", t.total.brl(), paint(48f, true, ACCENT))
+        if (q.deliveryAt > 0) { y += 16f; line("Expectativa de entrega", q.deliveryAt.date()) }
         y += 40f
         if (q.notes.isNotBlank()) {
             q.notes.lines().forEach { l -> y += 38f; c?.drawText(l.take(60), PAD, y, body) }
             y += 16f
         }
-        val footer = s.quoteFooter.replace("7 dias", "${q.validDays} dias")
+        val footer = QuoteText.footer(q, s)
         footer.chunked(62).forEach { l -> y += 36f; c?.drawText(l, PAD, y, muted) }
         return y + PAD
     }
@@ -153,22 +154,18 @@ object QuoteExporter {
     /** Resultado do preparo: arquivos na ordem de envio e nomes dos itens cuja imagem não pôde ser carregada. */
     class Images(val files: List<File>, val missing: List<String>)
 
-    /**
-     * Um item: uma imagem só, com a foto grande. Vários: o resumo e depois uma foto por item, para o WhatsApp
-     * juntar em álbum. Nome e preço vão escritos na foto porque a legenda se repetiria em todas.
-     */
-    suspend fun images(ctx: Context, q: Quote, s: AppSettings): Images {
-        val items = q.items()
-        val thumbs = loadAll(ctx, items)
+    /** Uma foto por item, com nome, quantidade e preço, para ir junto do texto no WhatsApp. */
+    suspend fun photos(ctx: Context, q: Quote): Images {
         val stamp = System.currentTimeMillis()
-        val files = mutableListOf(png(ctx, q, s, thumbs, stamp))
-        if (items.size > 1) items.forEachIndexed { i, item ->
-            if (thumbs[i] == null) return@forEachIndexed
-            // uma por vez, para não ocupar memória com todas as fotos grandes
-            val photo = load(ctx, item.imageUrl, W.toInt()) ?: thumbs[i]!!
-            files += card(ctx, item, photo, "${fileName(q)}_${stamp}_item${i + 1}.jpg")
+        val files = mutableListOf<File>()
+        val missing = mutableListOf<String>()
+        // uma por vez, para não ocupar memória com todas as fotos grandes
+        q.items().forEachIndexed { i, item ->
+            val photo = load(ctx, item.imageUrl, W.toInt())
+            if (photo == null) missing += item.name
+            else files += card(ctx, item, photo, "${fileName(q)}_${stamp}_item${i + 1}.jpg")
         }
-        return Images(files, missing(items, thumbs))
+        return Images(files, missing)
     }
 
     private fun missing(items: List<QuoteItem>, photos: List<Bitmap?>) =
@@ -192,15 +189,6 @@ object QuoteExporter {
         return f
     }
 
-    private fun png(ctx: Context, q: Quote, s: AppSettings, photos: List<Bitmap?>, stamp: Long): File {
-        val h = draw(null, q, s, photos)
-        val bmp = Bitmap.createBitmap(W.toInt(), h.toInt(), Bitmap.Config.ARGB_8888)
-        draw(Canvas(bmp), q, s, photos)
-        val f = newFile(ctx, "${fileName(q)}_$stamp.png")
-        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        return f
-    }
-
     suspend fun pdf(ctx: Context, q: Quote, s: AppSettings): Images {
         val items = q.items()
         val photos = loadAll(ctx, items)
@@ -218,36 +206,25 @@ object QuoteExporter {
 
     fun uri(ctx: Context, f: File): Uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
 
-    fun share(ctx: Context, f: File, mime: String, pkg: String? = null) = share(ctx, listOf(f), mime, pkg)
+    fun share(ctx: Context, f: File, mime: String) = share(ctx, listOf(f), mime)
 
     /** Vários arquivos vão num envio só: é assim que o WhatsApp os agrupa em álbum. */
-    fun share(ctx: Context, files: List<File>, mime: String, pkg: String? = null) {
+    fun share(ctx: Context, files: List<File>, mime: String, pkg: String? = null, text: String? = null) {
         val i = Intent(if (files.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
             type = mime
             if (files.size == 1) putExtra(Intent.EXTRA_STREAM, uri(ctx, files[0]))
             else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { uri(ctx, it) }))
+            if (text != null) putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (pkg != null) setPackage(pkg)
         }
         runCatching { ctx.startActivity(if (pkg != null) i else Intent.createChooser(i, "Enviar orçamento")) }
-            .onFailure { if (pkg != null) share(ctx, files, mime, null) }
+            .onFailure { if (pkg != null) share(ctx, files, mime, null, text) }
     }
 
     fun shareText(ctx: Context, text: String, mime: String = "text/plain", name: String = "export.csv") {
         val f = File(dir(ctx), name).apply { writeText("\uFEFF" + text) }
         share(ctx, f, mime)
-    }
-
-    fun whatsappText(q: Quote, s: AppSettings): String {
-        val t = QuoteMath.totals(q, s)
-        return buildString {
-            appendLine("Olá ${q.clientName}! Segue o orçamento${if (s.businessName.isNotBlank()) " da ${s.businessName}" else ""}:")
-            appendLine()
-            q.items().forEach { appendLine("• ${it.qty}x ${it.name} — ${(it.qty * it.unitPrice).brl()}") }
-            if (t.shipping > 0.004) appendLine("Frete: ${t.shipping.brl()}")
-            appendLine()
-            append("*Total: ${t.total.brl()}*")
-        }
     }
 
     fun openWhatsApp(ctx: Context, phone: String, text: String) {

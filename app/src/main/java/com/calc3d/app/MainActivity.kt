@@ -30,7 +30,8 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
+import com.calc3d.app.ui.components.AlertDialog
+import com.calc3d.app.ui.components.clearFocusOnTapOutside
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -195,6 +196,7 @@ fun AppRoot(vm: MainViewModel) {
     }
 
     Scaffold(
+        modifier = Modifier.clearFocusOnTapOutside(),
         topBar = {
             TopAppBar(
                 title = { Text(title) },

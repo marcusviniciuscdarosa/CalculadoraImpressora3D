@@ -40,9 +40,9 @@ APK em `app/build/outputs/apk/release/app-release.apk`. Testes do motor de cálc
 - **Portfólio** em galeria com busca, imagem (MakerWorld, 3MF ou galeria) e link do MakerWorld.
   No app ou site do MakerWorld: *Compartilhar → Calculadora 3D* cria o projeto.
 - **Orçamentos** por cliente: vários itens, quantidade, desconto (manual ou automático por quantidade), frete,
-  arredondamento, status (rascunho → enviado → aprovado → produzido → entregue). Envio como imagem ou PDF com a foto
-  de cada item (com vários itens, o resumo e uma foto por item vão juntos, para o WhatsApp agrupar em álbum), ou
-  mensagem de texto no WhatsApp. Marcar como *Produzido* dá baixa no estoque de filamento.
+  arredondamento, status (rascunho → enviado → aprovado → produzido → entregue). Expectativa de entrega
+  opcional. Envio em PDF (documento com fotos e valores) ou WhatsApp (texto do orçamento com as fotos dos itens
+  anexadas). Marcar como *Produzido* dá baixa no estoque de filamento.
 - **Configurações**: backup no Google Drive com a conta Google do celular, restauração, CSV, importação das 30
   simulações da planilha/Access, padrões de cálculo, acessórios e marketplaces (Shopee e Mercado Livre,
   **desligados por padrão**).

@@ -548,7 +548,7 @@ private fun FilamentCard(
 /** Lista das cores cadastradas que ainda não estão no projeto: círculo, nome, material e estoque. */
 @Composable
 private fun ManualColorDialog(options: List<com.calc3d.app.data.ColorSummary>, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
+    com.calc3d.app.ui.components.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Adicionar cor") },
         text = {
@@ -692,7 +692,7 @@ private fun DefaultPriceField(value: Double, onCommit: (Double?) -> Unit, modifi
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(value) { if (!focused && text.toNum() != value) text = value.trimNum() }
     androidx.compose.material3.OutlinedTextField(
-        value = text,
+        value = if (focused) text else com.calc3d.app.util.formatMoneyText(text),
         onValueChange = { v -> text = v; v.toNum()?.takeIf { it > 0 }?.let { onCommit(it) } },
         label = { Text("Filamento padrão", maxLines = 1) }, suffix = { Text("R$/kg") }, singleLine = true, enabled = enabled,
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Decimal),

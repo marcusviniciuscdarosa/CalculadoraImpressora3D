@@ -21,12 +21,11 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
+import com.calc3d.app.ui.components.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +63,7 @@ import com.calc3d.app.data.QuoteStatus
 import com.calc3d.app.data.toJson
 import com.calc3d.app.data.withImages
 import com.calc3d.app.ui.MainViewModel
+import com.calc3d.app.ui.components.DateField
 import com.calc3d.app.ui.components.EmptyState
 import com.calc3d.app.ui.components.NumField
 import com.calc3d.app.ui.components.Pill
@@ -71,6 +71,7 @@ import com.calc3d.app.ui.components.ProjectImage
 import com.calc3d.app.ui.components.StatLine
 import com.calc3d.app.ui.theme.Positive
 import com.calc3d.app.util.QuoteExporter
+import com.calc3d.app.util.QuoteText
 import com.calc3d.app.util.brl
 import com.calc3d.app.util.date
 import com.calc3d.app.util.pct
@@ -182,18 +183,27 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
     var failed by remember(quoteId) { mutableStateOf(emptyList<String>()) }
     // sem imagem cadastrada ou que não abriu no último envio
     val missing = withPhotos.filter { it.imageUrl.isBlank() || it.name in failed }.map { it.name }.distinct()
-    fun send(mime: String, pkg: String?, make: suspend (Quote) -> QuoteExporter.Images) {
+    fun send(share: suspend (Quote) -> Unit) {
         preparing = true
         scope.launch {
-            try {
-                val out = withContext(Dispatchers.IO) { make(q.copy(itemsJson = withPhotos.toJson())) }
-                failed = out.missing
-                QuoteExporter.share(ctx, out.files, mime, pkg)
-                if (pkg != null && q.status == QuoteStatus.DRAFT) draft = (draft ?: q).copy(status = QuoteStatus.SENT)
-            } catch (e: java.io.IOException) {
-                vm.toast("Não consegui preparar o orçamento: ${e.message}")
-            } finally { preparing = false }
+            try { share(q.copy(itemsJson = withPhotos.toJson())) }
+            catch (e: java.io.IOException) { vm.toast("Não consegui preparar o orçamento: ${e.message}") }
+            finally { preparing = false }
         }
+    }
+    fun sendPdf() = send { full ->
+        val out = withContext(Dispatchers.IO) { QuoteExporter.pdf(ctx, full, settings) }
+        failed = out.missing
+        QuoteExporter.share(ctx, out.files, "application/pdf")
+    }
+    fun sendWhatsApp() = send { full ->
+        val out = withContext(Dispatchers.IO) { QuoteExporter.photos(ctx, full) }
+        failed = out.missing
+        val text = QuoteText.whatsapp(full, settings)
+        // sem nenhuma foto vai só o texto, direto na conversa do cliente
+        if (out.files.isEmpty()) QuoteExporter.openWhatsApp(ctx, q.clientPhone, text)
+        else QuoteExporter.share(ctx, out.files, "image/*", "com.whatsapp", text)
+        if (q.status == QuoteStatus.DRAFT) draft = (draft ?: q).copy(status = QuoteStatus.SENT)
     }
 
     Column(Modifier.fillMaxSize().padding(contentPadding)) {
@@ -263,10 +273,13 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     var ship by remember(quoteId) { mutableStateOf(q.shipping.trimNum()) }
-                    NumField("Frete/entrega", ship, { v -> ship = v; draft = q.copy(shipping = v.toNum() ?: 0.0) }, Modifier.fillMaxWidth(), suffix = "R$")
                     var validText by remember(quoteId) { mutableStateOf(q.validDays.toString()) }
-                    NumField("Validade", validText, { v -> validText = v; v.toIntOrNull()?.let { n -> draft = q.copy(validDays = n) } },
-                        Modifier.fillMaxWidth(), suffix = "dias", decimal = false)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        NumField("Frete/entrega", ship, { v -> ship = v; draft = q.copy(shipping = v.toNum() ?: 0.0) }, Modifier.weight(1f), suffix = "R$")
+                        NumField("Validade", validText, { v -> validText = v; v.toIntOrNull()?.let { n -> draft = q.copy(validDays = n) } },
+                            Modifier.weight(1f), suffix = "dias", decimal = false)
+                    }
+                    DateField("Expectativa de entrega", q.deliveryAt, { draft = q.copy(deliveryAt = it) }, Modifier.fillMaxWidth())
                     OutlinedTextField(q.notes, { draft = q.copy(notes = it) }, Modifier.fillMaxWidth(), label = { Text("Observações para o cliente") }, minLines = 2)
                 }
             }
@@ -291,26 +304,17 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
             Text("Enviar ao cliente", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.size(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = {
-                    send("image/*", "com.whatsapp") { QuoteExporter.images(ctx, it, settings) }
-                }, Modifier.weight(1f), enabled = !preparing) {
-                    Icon(Icons.Outlined.Image, null); Text(if (items.size > 1) " Imagens" else " Imagem")
+                FilledTonalButton(onClick = ::sendPdf, Modifier.weight(1f), enabled = !preparing) {
+                    Icon(Icons.Outlined.PictureAsPdf, null); Text(" PDF")
                 }
-                FilledTonalButton(onClick = {
-                    send("application/pdf", null) { QuoteExporter.pdf(ctx, it, settings) }
-                }, Modifier.weight(1f), enabled = !preparing) { Icon(Icons.Outlined.PictureAsPdf, null); Text(" PDF") }
+                FilledTonalButton(onClick = ::sendWhatsApp, Modifier.weight(1f), enabled = !preparing) {
+                    Icon(Icons.AutoMirrored.Outlined.Chat, null); Text(" WhatsApp")
+                }
             }
-            if (preparing) Text("Preparando as imagens…", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else if (items.size > 1) Text("Imagens: o resumo com o total e uma foto por item, enviados juntos.",
+            Text(if (preparing) "Preparando o envio…" else "PDF: documento com fotos e valores. WhatsApp: texto do orçamento com as fotos dos itens.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (missing.isNotEmpty() && !preparing) Text("Sem imagem: ${missing.joinToString()}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.size(8.dp))
-            OutlinedButton(onClick = {
-                QuoteExporter.openWhatsApp(ctx, q.clientPhone, QuoteExporter.whatsappText(q, settings))
-                if (q.status == QuoteStatus.DRAFT) draft = q.copy(status = QuoteStatus.SENT)
-            }, Modifier.fillMaxWidth()) { Icon(Icons.AutoMirrored.Outlined.Chat, null); Text(" Mensagem de texto no WhatsApp") }
         }
         item {
             TextButton(onClick = { confirmDelete = true }, Modifier.fillMaxWidth()) {
