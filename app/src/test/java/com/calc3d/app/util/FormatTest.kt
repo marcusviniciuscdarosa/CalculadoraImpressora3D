@@ -35,4 +35,13 @@ class FormatTest {
         assertEquals("(51) 99876-5432", formatPhoneBR("+55 51 99876-5432"))
         assertEquals("51998765432", phoneDigitsBR("(51) 99876-5432"))
     }
+
+    @Test fun faixaDePrecoDasVersoes() {
+        fun f(vararg v: Double) = priceRangeLabel(v.toList()).replace('\u00A0', ' ')
+        assertEquals("De R$ 18,50 até R$ 51,48", f(30.0, 51.48, 18.5))
+        assertEquals("R$ 20,00", f(20.0, 20.001))   // iguais em centavos
+        assertEquals("R$ 20,00", f(0.0, 20.0))      // versão sem dados não vira "De R$ 0,00"
+        assertEquals("R$ 0,00", f(0.0))
+        assertEquals("De\u00A0R$\u00A01,00 até\u00A0R$\u00A02,00", priceRangeLabel(listOf(1.0, 2.0)))
+    }
 }

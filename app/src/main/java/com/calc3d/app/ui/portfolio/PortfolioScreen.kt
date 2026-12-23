@@ -85,6 +85,7 @@ import com.calc3d.app.util.brl
 import com.calc3d.app.util.date
 import com.calc3d.app.util.hoursLabel
 import com.calc3d.app.util.pct
+import com.calc3d.app.util.priceRangeLabel
 import com.calc3d.app.util.trimNum
 import java.text.Normalizer
 
@@ -101,6 +102,9 @@ fun PortfolioScreen(
 ) {
     val projects by vm.projects.collectAsState()
     val collections by vm.collections.collectAsState()
+    val summaries by vm.summaries.collectAsState()
+    val stockAverage by vm.stockAverage.collectAsState()
+    val settings by vm.settings.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(0) } // 0 todos, 1 unitária, 2 bandeja, 3 com link
     var renaming by remember { mutableStateOf(false) }
@@ -169,7 +173,11 @@ fun PortfolioScreen(
                 if (pool.isEmpty() && !searching) (if (current != null) "Coleção vazia" else "Portfólio vazio") else "Nada encontrado",
                 if (pool.isEmpty() && !searching) "Toque em + Novo para adicionar um projeto." else "Tente outro termo de busca.")
         }
-        items(shown, key = { it.id }, span = { GridItemSpan(2) }) { p -> ProjectCard(p) { onOpenProject(p.id) } }
+        items(shown, key = { it.id }, span = { GridItemSpan(2) }) { p ->
+            // recalcula a faixa só quando o projeto, os filamentos ou os padrões mudam
+            val price = remember(p, summaries, stockAverage, settings) { priceRangeLabel(vm.versionPrices(p)) }
+            ProjectCard(p, price) { onOpenProject(p.id) }
+        }
     }
 
     if (syncing && current != null) SyncCollectionsDialog(vm, only = current, onDismiss = { syncing = false })
@@ -253,7 +261,7 @@ fun CollectionPicker(vm: MainViewModel, selected: Long, onSelect: (Long) -> Unit
 }
 
 @Composable
-private fun ProjectCard(p: Project, onClick: () -> Unit) {
+private fun ProjectCard(p: Project, price: String, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick)) {
         ProjectImage(p.imageUrl, Modifier.fillMaxSize())
         // selos pequenos no canto
@@ -271,7 +279,7 @@ private fun ProjectCard(p: Project, onClick: () -> Unit) {
                 .padding(start = 6.dp, end = 6.dp, top = 16.dp, bottom = 4.dp),
         ) {
             Text(p.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(p.unitPrice.brl(), color = Color.White, fontSize = 11.sp, maxLines = 1)
+            Text(price, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2)
         }
     }
 }

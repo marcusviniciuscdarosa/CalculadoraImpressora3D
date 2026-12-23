@@ -12,6 +12,13 @@ private val dateFmt = SimpleDateFormat("dd/MM/yyyy", PtBr)
 private val dateTimeFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", PtBr)
 
 fun Double.brl(): String = money.format(this).replace('\u00A0', ' ')
+/** "De R$ 10,00 até R$ 25,00" (quebra só antes do "até"). Um preço só, ou todos iguais: "R$ 10,00". Ignora preços zerados. */
+fun priceRangeLabel(prices: List<Double>): String {
+    val valid = prices.filter { it > 0 }
+    val min = (valid.minOrNull() ?: 0.0).brl()
+    val max = (valid.maxOrNull() ?: 0.0).brl()
+    return if (min == max) min else "De $min".replace(' ', '\u00A0') + " " + "até $max".replace(' ', '\u00A0')
+}
 fun Double.pct(decimals: Int = 0): String = String.format(PtBr, "%.${decimals}f%%", this * 100)
 fun Double.num(decimals: Int = 2): String = String.format(PtBr, "%.${decimals}f", this)
 fun Double.trimNum(): String {

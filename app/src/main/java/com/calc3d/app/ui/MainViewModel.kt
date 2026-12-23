@@ -482,6 +482,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** Preço praticado de cada versão do projeto (sem versões: só o do projeto). */
+    fun versionPrices(p: Project): List<Double> {
+        val versions = p.versions()
+        if (versions.size < 2) return listOf(p.unitPrice)
+        val base = p.input()
+        return versions.map { if (it.id == p.selectedVersion) p.unitPrice else versionResult(base, it).unitPrice }
+    }
+
     fun versionResult(base: CalcInput?, v: ProjectVersion): CalcResult = CostEngine.calculate(versionInput(base, v))
 
     /** Guarda o cálculo atual dentro da versão em edição. */
