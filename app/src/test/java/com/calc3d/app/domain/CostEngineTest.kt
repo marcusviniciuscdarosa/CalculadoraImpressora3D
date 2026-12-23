@@ -101,6 +101,45 @@ class CostEngineTest {
         assertEquals(m.total.filament, m.filamentParts.sumOf { it.cost }, 1e-9)
     }
 
+    private fun peca(price: Double, default: Double = 100.0) = CalcInput(grams = 100.0, filamentMode = FilamentMode.PER_COLOR,
+        params = CostParams(defaultPricePerKg = default, failureRate = 0.0, printerWatts = 0.0, amortizationPerHour = 0.0, margin = 1.0),
+        filaments = listOf(FilamentUse(colorId = 1, label = "", colorHex = "", pricePerKg = price, grams = 100.0)))
+    private fun CalcInput.filamentoA(price: Double) = copy(filaments = filaments.map { it.copy(pricePerKg = price) })
+
+    @Test fun precoPraticadoVazioSegueOSugerido() {
+        val r = CostEngine.calculate(peca(100.0).withPracticedPrice(null))
+        assertEquals(20.0, r.suggestedPrice, 1e-9)
+        assertEquals(20.0, r.unitPrice, 1e-9)
+        val m = CostEngine.calculate(peca(100.0).withPracticedPrice(25.0))
+        assertEquals(20.0, m.suggestedPrice, 1e-9)   // o sugerido não muda
+        assertEquals(15.0, m.unitProfit, 1e-9)       // lucro sobre o praticado
+        assertEquals(20.0, CostEngine.calculate(peca(100.0).withPracticedPrice(0.0)).unitPrice, 1e-9)
+    }
+
+    @Test fun alertaSoQuandoOFilamentoSobeEOPraticadoFicaAbaixo() {
+        val p = peca(100.0).withPracticedPrice(22.0)
+        assertEquals(null, CostEngine.priceAlert(p))
+        assertEquals(null, CostEngine.priceAlert(p.filamentoA(105.0)))                    // sugerido 21, ainda cobre
+        val a = CostEngine.priceAlert(p.filamentoA(120.0))!!
+        assertEquals(20.0, a.suggestedBefore, 1e-9)
+        assertEquals(24.0, a.suggested, 1e-9)
+        // preço baixo de propósito: sem alerta até o filamento subir
+        val low = peca(100.0).withPracticedPrice(15.0)
+        assertEquals(null, CostEngine.priceAlert(low))
+        assertEquals(null, CostEngine.priceAlert(low.filamentoA(90.0)))
+        assertEquals(15.0, CostEngine.priceAlert(low.filamentoA(110.0))!!.practiced, 1e-9)
+        // confirmar o preço de novo encerra o alerta; sem preço praticado nunca há alerta
+        assertEquals(null, CostEngine.priceAlert(low.filamentoA(110.0).withPracticedPrice(15.0)))
+        assertEquals(null, CostEngine.priceAlert(peca(100.0).filamentoA(200.0)))
+        // outra causa (margem) não é filamento mais caro
+        assertEquals(null, CostEngine.priceAlert(p.copy(params = p.params.copy(margin = 3.0))))
+    }
+
+    @Test fun alertaTambemValeParaOFilamentoPadrao() {
+        val p = peca(100.0).copy(filamentMode = FilamentMode.DEFAULT).withPracticedPrice(20.0)
+        assertEquals(24.0, CostEngine.priceAlert(p.copy(params = p.params.copy(defaultPricePerKg = 120.0)))!!.suggested, 1e-9)
+    }
+
     @Test fun modoPadraoComCoresUsaSomaDasGramasEPrecoPadrao() {
         val r = CostEngine.calculate(CalcInput(grams = 0.0, filamentMode = FilamentMode.DEFAULT,
             params = CostParams(defaultPricePerKg = 100.0, failureRate = 0.0, printerWatts = 0.0, amortizationPerHour = 0.0),

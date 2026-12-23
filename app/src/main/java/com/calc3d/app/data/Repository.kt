@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import com.calc3d.app.domain.AccessoryUse
 import com.calc3d.app.domain.CalcInput
 import com.calc3d.app.domain.CostEngine
+import com.calc3d.app.domain.filamentPrices
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.text.SimpleDateFormat
@@ -215,12 +216,19 @@ class Repository(private val ctx: Context) {
     fun resolveInput(
         input: CalcInput, rollsById: Map<Long, Filament>, prices: Map<Long, Double>, colorsById: Map<Long, FilamentColor>,
         stockAverage: Double? = null,
-    ): CalcInput = input.copy(params = defaultPrice(input.params, stockAverage), filaments = input.filaments.map { u ->
+    ): CalcInput {
+        val linked = input.copy(filaments = input.filaments.map { u ->
             val cid = if (u.colorId > 0) u.colorId else rollsById[u.filamentId]?.colorId ?: 0L
             val c = colorsById[cid]
-            u.copy(colorId = cid, pricePerKg = prices[cid] ?: u.pricePerKg,
-                label = c?.label ?: u.label, colorHex = c?.hex ?: u.colorHex)
+            u.copy(colorId = cid, label = c?.label ?: u.label, colorHex = c?.hex ?: u.colorHex)
         })
+        return linked.copy(
+            params = defaultPrice(input.params, stockAverage),
+            filaments = linked.filaments.map { it.copy(pricePerKg = prices[it.colorId] ?: it.pricePerKg) },
+            // preço definido antes de existir a referência: usa os preços de filamento salvos até aqui
+            priceBase = if (input.manualUnitPrice != null && input.priceBase.isEmpty()) linked.filamentPrices() else input.priceBase,
+        )
+    }
 
     /** Filamento padrão: média PLA do estoque (se ligado e houver estoque) ou o valor do campo; sem valor, R$ 90. */
     fun defaultPrice(p: com.calc3d.app.domain.CostParams, stockAverage: Double?): com.calc3d.app.domain.CostParams = when {

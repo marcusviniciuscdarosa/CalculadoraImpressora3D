@@ -39,6 +39,8 @@ APK em `app/build/outputs/apk/release/app-release.apk`. Testes do motor de cálc
   filamentos cadastrados. Também abre pelo *Compartilhar* de outro app.
 - **Portfólio** em galeria com busca, imagem (MakerWorld, 3MF ou galeria) e link do MakerWorld.
   No app ou site do MakerWorld: *Compartilhar → Calculadora 3D* cria o projeto.
+  O **preço praticado** segue o sugerido até você definir outro (lápis no card de preço); um alerta avisa quando o
+  filamento encarece e o praticado fica abaixo do sugerido.
 - **Orçamentos** por cliente: vários itens, quantidade, desconto (manual ou automático por quantidade), frete,
   arredondamento, status (rascunho → enviado → aprovado → produzido → entregue). Expectativa de entrega
   opcional. Envio em PDF (documento com fotos e valores) ou WhatsApp (texto do orçamento com as fotos dos itens

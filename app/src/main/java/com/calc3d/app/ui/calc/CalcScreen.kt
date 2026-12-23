@@ -247,7 +247,7 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
             // ---- discretos ----
             item {
                 CollapsibleCard("Margem e preço de venda", "Margem ${p.margin.pct()}" +
-                        (s.manualPrice.toNum()?.let { " • preço manual ${it.brl()}" } ?: ""), Icons.Outlined.Percent) {
+                        (s.manualPrice.toNum()?.let { " • preço praticado ${it.brl()}" } ?: ""), Icons.Outlined.Percent) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(0.5, 0.75, 1.0, 1.5, 2.0, 3.0).forEach { m ->
                             FilterChip(selected = kotlin.math.abs(p.margin - m) < 1e-6, onClick = { vm.editParams { it.copy(margin = m) } },
@@ -257,7 +257,8 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         NumField("Margem", (p.margin * 100).trimNum(), { v -> v.toNum()?.let { n -> vm.editParams { it.copy(margin = n / 100) } } },
                             Modifier.weight(1f), suffix = "%")
-                        NumField("Preço manual/peça", s.manualPrice, { v -> vm.edit { it.copy(manualPrice = v) } }, Modifier.weight(1f), suffix = "R$")
+                        NumField("Preço praticado", s.manualPrice, vm::setCalcPrice, Modifier.weight(1f), suffix = "R$",
+                            supporting = "vazio = sugerido")
                     }
                     Text("Decoração 50–100% • Peças técnicas 100–300%", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -356,13 +357,16 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
             item { Spacer(Modifier.height(8.dp)) }
         }
 
-        ResultBar(r, tray)
+        var editPrice by remember { mutableStateOf(false) }
+        ResultBar(r, tray) { editPrice = true }
+        if (editPrice) com.calc3d.app.ui.components.PracticedPriceDialog(s.manualPrice.toNum(), r.suggestedPrice, r.unitCost,
+            onSave = { vm.setCalcPrice(it?.trimNum() ?: ""); editPrice = false }, onDismiss = { editPrice = false })
     }
 }
 
 /** Resumo sempre visível no rodapé. */
 @Composable
-private fun ResultBar(r: CalcResult, tray: Boolean) {
+private fun ResultBar(r: CalcResult, tray: Boolean, onEditPrice: () -> Unit) {
     Card(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -370,14 +374,15 @@ private fun ResultBar(r: CalcResult, tray: Boolean) {
     ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (tray) "PREÇO POR PEÇA" else "PREÇO DE VENDA", style = MaterialTheme.typography.labelMedium,
+                Text("PREÇO PRATICADO", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
-                Text(r.unitPrice.brl(), style = HeroNumber, color = MaterialTheme.colorScheme.onPrimary)
+                com.calc3d.app.ui.components.EditablePrice(r.unitPrice, HeroNumber, MaterialTheme.colorScheme.onPrimary, onEditPrice)
                 if (tray) Text("Bandeja: ${r.totalPrice.brl()}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("Custo ${r.unitCost.brl()}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary)
+                Text("Sugerido ${r.suggestedPrice.brl()}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary)
                 Text("Lucro ${r.unitProfit.brl()}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimary)
                 if (tray) Text("Lucro bandeja ${r.totalProfit.brl()}", style = MaterialTheme.typography.bodySmall,

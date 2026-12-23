@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import com.calc3d.app.util.dateTime
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Folder
@@ -291,6 +292,9 @@ fun ProjectDetailScreen(
     var registering by remember { mutableStateOf(false) }
     var fetched by remember { mutableStateOf<com.calc3d.app.util.WebMeta?>(null) }
     val input = p.input()
+    var editPrice by remember { mutableStateOf(false) }
+    val priceAlert = remember(p.inputJson) { input?.let { com.calc3d.app.domain.CostEngine.priceAlert(it) } }
+    val suggested = vm.suggestedPrice(p)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding)) {
         ProjectImage(p.imageUrl, Modifier.fillMaxWidth().aspectRatio(1.3f))
@@ -303,6 +307,23 @@ fun ProjectDetailScreen(
                 if (p.imported) Pill("Importado da planilha")
             }
             VersionSelector(vm, p, onManage = { manageVersions = true })
+            priceAlert?.let { a ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Warning, null, Modifier.size(20.dp))
+                            Text("  Preço praticado abaixo do sugerido", style = MaterialTheme.typography.titleSmall)
+                        }
+                        Text("O filamento ficou mais caro: o sugerido subiu de ${a.suggestedBefore.brl()} para ${a.suggested.brl()}, " +
+                            "e você pratica ${a.practiced.brl()}.", style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 4.dp, end = 8.dp))
+                        TextButton(onClick = { editPrice = true }, modifier = Modifier.align(Alignment.End),
+                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer)) { Text("Rever preço") }
+                    }
+                }
+            }
             CollectionPicker(vm, p.collectionId) { vm.setProjectCollection(p, it) }
             if (p.makerWorldUrl.isNotBlank()) OutlinedButton(
                 onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.makerWorldUrl))) } },
@@ -312,14 +333,15 @@ fun ProjectDetailScreen(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Row(Modifier.padding(16.dp).fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
-                        Text("Preço por peça", style = MaterialTheme.typography.labelMedium)
-                        Text(p.unitPrice.brl(), style = MaterialTheme.typography.headlineMedium)
+                        val profit = p.unitPrice - p.unitCost
+                        Text("Preço praticado", style = MaterialTheme.typography.labelMedium)
+                        com.calc3d.app.ui.components.EditablePrice(p.unitPrice, MaterialTheme.typography.headlineMedium) { editPrice = true }
+                        if (p.unitCost > 0) Text("margem ${(profit / p.unitCost).pct()}", style = MaterialTheme.typography.bodySmall)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text("Custo ${p.unitCost.brl()}", style = MaterialTheme.typography.titleSmall)
-                        val profit = p.unitPrice - p.unitCost
-                        Text("Lucro ${profit.brl()}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        if (p.unitCost > 0) Text("margem ${(profit / p.unitCost).pct()}", style = MaterialTheme.typography.bodySmall)
+                        Text("Sugerido ${suggested.brl()}", style = MaterialTheme.typography.titleSmall)
+                        Text("Lucro ${(p.unitPrice - p.unitCost).brl()}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -358,6 +380,8 @@ fun ProjectDetailScreen(
         }
     }
 
+    if (editPrice) com.calc3d.app.ui.components.PracticedPriceDialog(vm.practicedPrice(p), suggested, p.unitCost,
+        onSave = { vm.setPracticedPrice(p.id, it); editPrice = false }, onDismiss = { editPrice = false })
     if (editMeta) {
         var name by remember { mutableStateOf(p.name) }
         var desc by remember { mutableStateOf(p.description) }

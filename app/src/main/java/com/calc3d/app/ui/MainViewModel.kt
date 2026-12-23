@@ -30,6 +30,7 @@ import com.calc3d.app.domain.AccessoryUse
 import com.calc3d.app.domain.CalcInput
 import com.calc3d.app.domain.CalcResult
 import com.calc3d.app.domain.CostEngine
+import com.calc3d.app.domain.withPracticedPrice
 import com.calc3d.app.domain.CostParams
 import com.calc3d.app.domain.FilamentMode
 import com.calc3d.app.domain.FilamentUse
@@ -87,7 +88,9 @@ data class CalcState(
     val extraAccessories: List<AccessoryUse> = emptyList(),
     /** null = usa os padrões das configurações */
     val params: CostParams? = null,
+    /** Preço praticado por peça (vazio = sugerido) e os preços de filamento de quando ele foi definido. */
     val manualPrice: String = "",
+    val priceBase: Map<Long, Double> = emptyMap(),
     /** Versões do projeto (Print Files) e a versão em edição. */
     val versions: List<ProjectVersion> = emptyList(),
     val selectedVersion: Long = 0,
@@ -187,7 +190,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     manual = id in s.manualColors)
             }
         }
-        return CalcInput(
+        val input = CalcInput(
             mode = s.mode,
             grams = s.grams.toNum() ?: 0.0,
             hours = parseHours(s.hours) ?: 0.0,
@@ -198,8 +201,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             filaments = uses,
             accessories = accs.filter { it.id in s.accessoryIds }.map { it.use() } + s.extraAccessories,
             params = p,
-            manualUnitPrice = s.manualPrice.toNum(),
-        )
+        ).withPracticedPrice(s.manualPrice.toNum())
+        // mantém a referência de quando o preço foi definido; cor nova entra com o preço de agora
+        return input.copy(priceBase = input.priceBase.mapValues { (k, v) -> s.priceBase[k] ?: v })
+    }
+
+    /** Calculadora: define o preço praticado. */
+    fun setCalcPrice(text: String) = _calc.update {
+        it.copy(manualPrice = text, priceBase = buildInput(it.copy(manualPrice = text, priceBase = emptyMap())).priceBase)
+    }
+
+    /** Preço sugerido de um projeto (sem detalhes de cálculo: custo + margem padrão). */
+    fun suggestedPrice(p: Project): Double = p.input()?.let { CostEngine.calculate(it).suggestedPrice }
+        ?: (p.unitCost * (1 + settings.value.params.margin))
+
+    /** Preço praticado definido no projeto; null = segue o sugerido. */
+    fun practicedPrice(p: Project): Double? {
+        val input = p.input() ?: return p.unitPrice.takeIf { it > 0 && kotlin.math.abs(it - suggestedPrice(p)) > 0.005 }
+        return input.manualUnitPrice?.takeIf { it > 0 }
+    }
+
+    /** Portfólio: define o preço praticado do projeto (da versão em uso). null = volta ao sugerido. */
+    fun setPracticedPrice(id: Long, price: Double?) = viewModelScope.launch {
+        val p = repo.db.projects().get(id) ?: return@launch
+        val input = p.input()?.let { resolveNow(it).withPracticedPrice(price) }
+        if (input == null) repo.saveProject(p.copy(unitPrice = price?.takeIf { it > 0 } ?: suggestedPrice(p)))
+        else {
+            val r = CostEngine.calculate(input)
+            repo.saveProject(p.copy(inputJson = AppJson.encodeToString(input), unitCost = r.unitCost, unitPrice = r.unitPrice,
+                versionsJson = withCurrentStored(p.versions(), p.selectedVersion, input).versionsToJson()))
+        }
+        // projeto aberto na calculadora: leva o preço sem perder o que foi editado lá
+        _calc.update {
+            if (it.projectId != id || it.selectedVersion != p.selectedVersion) it
+            else it.copy(manualPrice = price?.takeIf { v -> v > 0 }?.trimNum() ?: "", priceBase = input?.priceBase ?: emptyMap())
+        }
+        changed()
     }
 
     val result: StateFlow<CalcResult> = combine(calc, settings, summaries, accessories) { s, st, f, a ->
@@ -307,6 +344,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             url = p.makerWorldUrl, imageUrl = p.imageUrl,
             mode = if (p.isTray) PrintMode.TRAY else PrintMode.SINGLE, pieces = p.pieces.toString(),
             grams = p.grams.trimNum(), hours = p.hours.trimNum(),
+            manualPrice = practicedPrice(p)?.trimNum() ?: "",
         ) else CalcState(
             projectId = if (asCopy) null else p.id,
             name = if (asCopy) p.name + " (cópia)" else p.name,
@@ -321,7 +359,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             accessoryIds = accessories.value.filter { a -> input.accessories.any { it.name == a.name } }.map { it.id }.toSet(),
             extraAccessories = input.accessories.filter { u -> accessories.value.none { it.name == u.name } },
             params = input.params.takeIf { sameDefaults(it, settings.value.params).not() },
-            manualPrice = input.manualUnitPrice?.trimNum() ?: "",
+            manualPrice = input.manualUnitPrice?.trimNum() ?: "", priceBase = input.priceBase,
         )
     }
 
@@ -438,7 +476,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pricePerKg = cs.pricePerKg ?: b.params.defaultPricePerKg, grams = g) }
         }
         return b.copy(
-            grams = v.grams, hours = v.hours, manualUnitPrice = null,
+            grams = v.grams, hours = v.hours, manualUnitPrice = null, priceBase = emptyMap(),
             filamentMode = if (uses.isEmpty()) FilamentMode.DEFAULT else FilamentMode.PER_COLOR,
             filaments = uses,
         )
@@ -461,7 +499,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         colorGrams = input.filaments.filter { it.colorId > 0 }.groupBy { it.colorId }.mapValues { e -> e.value.sumOf { it.grams }.trimNum() },
             manualColors = input.filaments.filter { it.manual && it.colorId > 0 }.map { it.colorId }.toSet(),
         params = input.params.takeIf { sameDefaults(it, settings.value.params).not() },
-        manualPrice = input.manualUnitPrice?.trimNum() ?: "",
+        manualPrice = input.manualUnitPrice?.trimNum() ?: "", priceBase = input.priceBase,
     )
 
     /** Troca a versão em edição na calculadora (guarda o que foi feito na versão anterior). */
@@ -489,13 +527,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _calc.update { it.copy(versions = chosen, selectedVersion = sel) }
     }
 
-    /** Portfólio: troca a versão em uso do item e recalcula o preço. */
-    fun selectVersion(p: Project, id: Long) = viewModelScope.launch {
+    /** Portfólio: troca a versão em uso do item e recalcula o preço. price: preço praticado a manter (primeira versão do item). */
+    fun selectVersion(p: Project, id: Long, price: Double? = null) = viewModelScope.launch {
         val versions = p.versions()
         val current = p.input()?.let { resolveNow(it) }
         val stored = if (current != null) withCurrentStored(versions, p.selectedVersion, current) else versions
         val v = stored.firstOrNull { it.id == id } ?: return@launch
-        val input = versionInput(current, v)
+        val input = versionInput(current, v).let { if (price != null) it.withPracticedPrice(price) else it }
         val r = CostEngine.calculate(input)
         repo.saveProject(p.copy(versionsJson = stored.versionsToJson(), selectedVersion = id, imageUrl = p.imageUrl.ifBlank { v.imageUrl },
             inputJson = AppJson.encodeToString(input), grams = CostEngine.totalGrams(input), hours = input.hours,
@@ -517,7 +555,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val target = merged.firstOrNull { it.id == p.selectedVersion } ?: merged.firstOrNull { it.id == primary } ?: merged.first()
         val saved = p.copy(versionsJson = merged.versionsToJson(), imageUrl = img)
         repo.saveProject(saved)
-        selectVersion(saved.copy(selectedVersion = if (keep.containsKey(target.id)) saved.selectedVersion else 0), target.id)
+        selectVersion(saved.copy(selectedVersion = if (keep.containsKey(target.id)) saved.selectedVersion else 0), target.id,
+            price = if (keep.isEmpty()) practicedPrice(p) else null)
     }
 
     // ---------- coleções ----------

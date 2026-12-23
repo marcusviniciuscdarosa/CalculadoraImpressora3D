@@ -21,8 +21,8 @@ android {
         applicationId = "com.calc3d.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.15.0"
+        versionCode = 21
+        versionName = "1.16.0"
         vectorDrawables { useSupportLibrary = true }
     }
 

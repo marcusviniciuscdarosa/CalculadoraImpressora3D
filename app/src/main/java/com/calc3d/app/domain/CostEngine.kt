@@ -65,9 +65,24 @@ data class CalcInput(
     val filaments: List<FilamentUse> = emptyList(),
     val accessories: List<AccessoryUse> = emptyList(),
     val params: CostParams = CostParams(),
-    /** Preço de venda manual por peça (opcional). */
+    /** Preço praticado por peça. Vazio = segue o preço sugerido. */
     val manualUnitPrice: Double? = null,
+    /** R$/kg de cada cor (chave de estoque; 0 = filamento padrão) quando o preço praticado foi definido. */
+    val priceBase: Map<Long, Double> = emptyMap(),
 )
+
+/** R$/kg em uso: por cor (chave de estoque) e do filamento padrão (chave 0). */
+fun CalcInput.filamentPrices(): Map<Long, Double> =
+    filaments.associate { it.stockKey() to it.pricePerKg } + (0L to params.defaultPricePerKg)
+
+/** Define o preço praticado (vazio ou zero = volta a seguir o sugerido), lembrando os preços de filamento de agora. */
+fun CalcInput.withPracticedPrice(price: Double?): CalcInput {
+    val v = price?.takeIf { it > 0 }
+    return copy(manualUnitPrice = v, priceBase = if (v == null) emptyMap() else filamentPrices())
+}
+
+/** O filamento encareceu e o preço praticado ficou abaixo do sugerido. */
+data class PriceAlert(val practiced: Double, val suggestedBefore: Double, val suggested: Double)
 
 data class Breakdown(
     val filament: Double,
@@ -104,6 +119,9 @@ data class CalcResult(
     val pieces: Int,
     val effectivePricePerKg: Double,
     val unitCost: Double,
+    /** Custo + margem. */
+    val suggestedPrice: Double,
+    /** Preço praticado: o definido à mão ou, sem ele, o sugerido. */
     val unitPrice: Double,
     val unitProfit: Double,
     val totalCost: Double,
@@ -221,6 +239,7 @@ object CostEngine {
             pieces = pieces,
             effectivePricePerKg = pricePerKg,
             unitCost = unitCost,
+            suggestedPrice = suggested,
             unitPrice = unitPrice,
             unitProfit = unitProfit,
             totalCost = totalCost,
@@ -237,6 +256,21 @@ object CostEngine {
             gramsByFilament = byFil,
             filamentParts = parts,
         )
+    }
+
+    /**
+     * Alerta quando o preço praticado está abaixo do sugerido e o sugerido subiu por causa do preço dos filamentos
+     * desde que o praticado foi definido. Um preço baixo escolhido de propósito, sozinho, não gera alerta.
+     */
+    fun priceAlert(input: CalcInput): PriceAlert? {
+        val practiced = input.manualUnitPrice?.takeIf { it > 0 } ?: return null
+        val now = calculate(input).suggestedPrice
+        if (practiced >= now - 0.005) return null
+        val before = calculate(input.copy(
+            params = input.params.copy(defaultPricePerKg = input.priceBase[0L] ?: input.params.defaultPricePerKg),
+            filaments = input.filaments.map { it.copy(pricePerKg = input.priceBase[it.stockKey()] ?: it.pricePerKg) },
+        )).suggestedPrice
+        return if (now > before + 0.005) PriceAlert(practiced, before, now) else null
     }
 
     /** Arredondamento comercial do preço. */
