@@ -41,6 +41,9 @@ APK em `app/build/outputs/apk/release/app-release.apk`. Testes do motor de cálc
   No app ou site do MakerWorld: *Compartilhar → Calculadora 3D* cria o projeto.
   O **preço praticado** segue o sugerido até você definir outro (lápis no card de preço); um alerta avisa quando o
   filamento encarece e o praticado fica abaixo do sugerido.
+  Com um projeto aberto na calculadora, **Trocar cor** usa outra cor do estoque sem mexer no original; ao atualizar, você
+  escolhe entre gravar no projeto ou criar uma versão com a tag **Personalizado**. O orçamento avisa o cliente da troca.
+  **Registrar impressão** mostra gramas por cor e tempo previstos para você confirmar ou corrigir com o gasto real.
 - **Orçamentos** por cliente: vários itens, quantidade, desconto (manual ou automático por quantidade), frete,
   arredondamento, status (rascunho → enviado → aprovado → produzido → entregue). Expectativa de entrega
   opcional. Envio em PDF (documento com fotos e valores) ou WhatsApp (texto do orçamento com as fotos dos itens

@@ -191,6 +191,13 @@ fun Pill(text: String, color: Color = MaterialTheme.colorScheme.secondaryContain
         modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 8.dp, vertical = 2.dp))
 }
 
+/** Selo laranja das versões criadas no app com cores trocadas (não existem no MakerWorld). */
+@Composable
+fun CustomTag(modifier: Modifier = Modifier) {
+    Text("Personalizado", fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, color = Color.Black, maxLines = 1,
+        modifier = modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFF9800)).padding(horizontal = 6.dp, vertical = 1.dp))
+}
+
 @Composable
 fun EmptyState(icon: ImageVector, title: String, text: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,

@@ -4,6 +4,24 @@ import com.calc3d.app.data.AppSettings
 import com.calc3d.app.data.Quote
 import com.calc3d.app.data.QuoteMath
 
+/** Quebra o texto entre palavras para caber em [width]; palavra maior que a linha é cortada em pedaços. */
+fun wrapText(text: String, width: Float, measure: (String) -> Float): List<String> {
+    val out = mutableListOf<String>()
+    var line = ""
+    text.split(' ').forEach { word ->
+        var w = word
+        val joined = if (line.isEmpty()) w else "$line $w"
+        if (measure(joined) <= width) { line = joined; return@forEach }
+        if (line.isNotEmpty()) out += line
+        while (w.length > 1 && measure(w) > width) {
+            val n = (w.length downTo 1).first { it == 1 || measure(w.take(it)) <= width }
+            out += w.take(n); w = w.drop(n)
+        }
+        line = w
+    }
+    return out + line
+}
+
 /** Textos do orçamento, iguais no PDF e no WhatsApp. */
 object QuoteText {
     /** Rodapé com a validade deste orçamento. Com data de entrega, tira o "a combinar" do texto padrão. */

@@ -7,6 +7,13 @@ import androidx.lifecycle.viewModelScope
 import com.calc3d.app.data.Accessory
 import com.calc3d.app.data.AppSettings
 import com.calc3d.app.data.Brand
+import com.calc3d.app.data.ColorChange
+import com.calc3d.app.data.clientNotes
+import com.calc3d.app.data.colorChanges
+import com.calc3d.app.data.customVersion
+import com.calc3d.app.data.keepingLocal
+import com.calc3d.app.data.versionsWithOriginal
+import com.calc3d.app.data.withItem
 import com.calc3d.app.data.ColorStock
 import com.calc3d.app.data.ColorSummary
 import com.calc3d.app.data.Filament
@@ -81,6 +88,12 @@ data class CalcState(
     /** ids das CORES escolhidas (grupos de cor) e gramas digitados por cor (modo por cor) */
     val selectedFilaments: List<Long> = emptyList(),
     val colorGrams: Map<Long, String> = emptyMap(),
+    /** Cores trocadas: cor original do projeto -> cor do estoque usada no lugar. As listas acima guardam sempre a original. */
+    val colorSwaps: Map<Long, ColorSwap> = emptyMap(),
+    /** Trocas já gravadas na versão aberta (original -> nova), para saber se há troca por salvar. */
+    val savedSwaps: Map<Long, Long> = emptyMap(),
+    /** Cores gravadas no projeto aberto: só elas podem ser trocadas (as recém-adicionadas basta remover). */
+    val projectColors: Set<Long> = emptySet(),
     /** Cores adicionadas à mão (gramas editáveis, podem ser removidas). */
     val manualColors: Set<Long> = emptySet(),
     val accessoryIds: Set<Long> = emptySet(),
@@ -96,7 +109,26 @@ data class CalcState(
     val selectedVersion: Long = 0,
     /** Coleção onde o projeto novo será salvo (0 = nenhuma). */
     val collectionId: Long = 0,
-)
+) {
+    /** Projeto do portfólio com cores trocadas que ainda não foram salvas. */
+    val hasUnsavedSwaps: Boolean get() = projectId != null && colorSwaps.mapValues { it.value.to } != savedSwaps
+
+    /** Preenche as cores a partir de um cálculo salvo. */
+    fun withColors(input: CalcInput): CalcState {
+        val uses = input.filaments.filter { it.colorId > 0 }
+        val swaps = uses.filter { it.originalColorId > 0 }.associate { it.originalColorId to ColorSwap(it.colorId, it.originalLabel) }
+        return copy(
+            selectedFilaments = uses.map { it.projectColorId }.distinct(),
+            colorGrams = uses.groupBy { it.projectColorId }.mapValues { e -> e.value.sumOf { it.grams }.trimNum() },
+            manualColors = uses.filter { it.manual }.map { it.projectColorId }.toSet(),
+            colorSwaps = swaps, savedSwaps = swaps.mapValues { it.value.to },
+            projectColors = uses.map { it.projectColorId }.toSet(),
+        )
+    }
+}
+
+/** Cor usada no lugar da original; o rótulo da original fica guardado para o caso de ela ser excluída. */
+data class ColorSwap(val to: Long, val fromLabel: String)
 
 sealed interface ScanState {
     data object Idle : ScanState
@@ -184,10 +216,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val byId = sums.associateBy { it.color.id }
         val p = repo.defaultPrice(effectiveParams(s, st), ColorStock.basePlaAverage(sums))
         val uses = s.selectedFilaments.mapNotNull { id ->
-            byId[id]?.let { cs ->
+            val swap = s.colorSwaps[id]?.takeIf { it.to in byId }
+            byId[swap?.to ?: id]?.let { cs ->
                 FilamentUse(colorId = cs.color.id, label = cs.color.label, colorHex = cs.color.hex,
                     pricePerKg = cs.pricePerKg ?: p.defaultPricePerKg, grams = s.colorGrams[id]?.toNum() ?: 0.0,
-                    manual = id in s.manualColors)
+                    manual = id in s.manualColors, originalColorId = if (swap != null) id else 0,
+                    originalLabel = swap?.let { byId[id]?.color?.label ?: it.fromLabel } ?: "")
             }
         }
         val input = CalcInput(
@@ -293,7 +327,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun removeManualColor(id: Long) = _calc.update {
         if (id !in it.manualColors) it else it.copy(selectedFilaments = it.selectedFilaments - id,
-            colorGrams = it.colorGrams - id, manualColors = it.manualColors - id)
+            colorGrams = it.colorGrams - id, manualColors = it.manualColors - id,
+            colorSwaps = it.colorSwaps - id, savedSwaps = it.savedSwaps - id)
+    }
+
+    /** Usa outra cor do estoque no lugar de uma cor do projeto. Escolher a própria original desfaz a troca. */
+    fun swapColor(original: Long, to: Long) = _calc.update {
+        val label = summaries.value.firstOrNull { c -> c.color.id == original }?.color?.label
+            ?: it.colorSwaps[original]?.fromLabel ?: ""
+        it.copy(colorSwaps = if (to == original) it.colorSwaps - original else it.colorSwaps + (original to ColorSwap(to, label)))
     }
 
     /** Aplica o resultado lido da tela do fatiador: tempo e gramas por cor (como cores manuais). */
@@ -334,7 +376,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadProject(p: Project, asCopy: Boolean = false) {
         loadProjectInner(p, asCopy)
-        _calc.update { it.copy(versions = p.versions(), selectedVersion = p.selectedVersion, collectionId = p.collectionId) }
+        // a versão em uso entra com o cálculo salvo do projeto, para nada dele se perder ao trocar de versão
+        val versions = if (p.versions().isEmpty()) emptyList() else p.versionsWithOriginal(0)
+        _calc.update { it.copy(versions = versions, selectedVersion = p.selectedVersion, collectionId = p.collectionId) }
     }
 
     private fun loadProjectInner(p: Project, asCopy: Boolean) {
@@ -352,15 +396,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mode = input.mode, grams = input.grams.trimNum(), hours = input.hours.trimNum(),
             pieces = input.piecesPerTray.toString(), singleGrams = input.singleGrams.trimNum(),
             singleHours = input.singleHours.trimNum(), filamentMode = input.filamentMode,
-            selectedFilaments = input.filaments.map { it.colorId }.filter { it > 0 }.distinct(),
-            colorGrams = input.filaments.filter { it.colorId > 0 }.groupBy { it.colorId }
-                .mapValues { e -> e.value.sumOf { it.grams }.trimNum() },
-            manualColors = input.filaments.filter { it.manual && it.colorId > 0 }.map { it.colorId }.toSet(),
             accessoryIds = accessories.value.filter { a -> input.accessories.any { it.name == a.name } }.map { it.id }.toSet(),
             extraAccessories = input.accessories.filter { u -> accessories.value.none { it.name == u.name } },
             params = input.params.takeIf { sameDefaults(it, settings.value.params).not() },
             manualPrice = input.manualUnitPrice?.trimNum() ?: "", priceBase = input.priceBase,
-        )
+        ).withColors(input)
     }
 
     fun saveProject(onSaved: (Long) -> Unit = {}) {
@@ -376,11 +416,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val id = repo.saveProject(p)
             _calc.update { it.copy(versions = versions) }
             val realId = if (s.projectId != null) s.projectId else id
-            _calc.update { it.copy(projectId = realId) }
+            _calc.update { it.copy(projectId = realId, savedSwaps = s.colorSwaps.mapValues { e -> e.value.to },
+                projectColors = s.selectedFilaments.toSet()) }
             changed()
             toast(if (base == null) "Salvo no portfólio" else "Projeto atualizado")
             onSaved(realId)
         }
+    }
+
+    /** Cores trocadas na calculadora em relação ao projeto original. */
+    fun calcColorChanges(): List<ColorChange> = buildInput().colorChanges()
+
+    /** Nome sugerido para a versão personalizada: a versão de origem e as cores novas. */
+    fun suggestedVersionTitle(): String {
+        val s = calc.value
+        val from = s.versions.firstOrNull { it.id == s.selectedVersion }?.takeIf { !it.custom }?.title
+        val names = calcColorChanges().map { it.to.substringBeforeLast(" · ") }.distinct().joinToString(", ")
+        return listOfNotNull(from, names.ifBlank { "Personalizado" }).joinToString(" • ")
+    }
+
+    /**
+     * Guarda o cálculo atual como uma versão nova (Personalizado) do projeto aberto. As versões salvas e a versão em uso
+     * no portfólio não mudam; a calculadora passa a editar a versão nova.
+     */
+    fun saveAsCustomVersion(title: String) {
+        val s = calc.value
+        val input = buildInput()
+        viewModelScope.launch {
+            val base = s.projectId?.let { repo.db.projects().get(it) } ?: run { toast("O projeto não está mais no portfólio"); return@launch }
+            val now = System.currentTimeMillis()
+            val stored = base.versionsWithOriginal(-now - 1)
+            val v = customVersion(-now, title.trim().ifBlank { "Personalizado" }, base.imageUrl, input)
+            repo.saveProject(base.copy(versionsJson = (stored + v).versionsToJson(),
+                selectedVersion = if (base.versions().isEmpty()) stored.first().id else base.selectedVersion))
+            _calc.update {
+                it.copy(versions = it.versions.ifEmpty { stored } + v, selectedVersion = v.id,
+                    savedSwaps = s.colorSwaps.mapValues { e -> e.value.to }, projectColors = s.selectedFilaments.toSet())
+            }
+            changed()
+            toast("Versão “${v.title}” criada no portfólio")
+        }
+    }
+
+    /** Portfólio: exclui uma versão personalizada. Se ela estava em uso, volta para outra versão do projeto. */
+    fun deleteCustomVersion(p: Project, id: Long) = viewModelScope.launch {
+        val left = p.versions().filter { it.id != id }
+        val next = left.firstOrNull { !it.custom } ?: left.firstOrNull()
+        if (p.selectedVersion != id || next == null) {
+            repo.saveProject(p.copy(versionsJson = left.versionsToJson(), selectedVersion = if (next == null) 0 else p.selectedVersion))
+        } else {
+            val input = versionInput(p.input()?.let { resolveNow(it) }, next)
+            val r = CostEngine.calculate(input)
+            repo.saveProject(p.copy(versionsJson = left.versionsToJson(), selectedVersion = next.id, inputJson = AppJson.encodeToString(input),
+                grams = CostEngine.totalGrams(input), hours = input.hours, isTray = input.mode == PrintMode.TRAY, pieces = r.pieces,
+                unitCost = r.unitCost, unitPrice = r.unitPrice))
+        }
+        // aberta na calculadora: recarrega se era ela; senão só tira da lista, sem perder o que está sendo editado
+        val c = calc.value
+        if (c.projectId == p.id) {
+            if (c.selectedVersion == id) repo.db.projects().get(p.id)?.let { loadProject(it) }
+            else _calc.update { it.copy(versions = it.versions.filter { v -> v.id != id }) }
+        }
+        changed(); toast("Versão excluída")
     }
 
     fun deleteProject(p: Project) = viewModelScope.launch {
@@ -390,19 +487,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateProject(p: Project) = viewModelScope.launch { repo.saveProject(p); changed() }
 
-    /** Registra impressão(ões) do projeto: desconta filamento e soma nos contadores da impressora. */
-    fun registerPrint(p: Project, printerId: Long = 0, times: Int = 1) = viewModelScope.launch {
+    /**
+     * Registra impressão(ões) do projeto com o que a impressora gastou ([used], total das impressões): desconta esse
+     * filamento do estoque e soma tempo, custo e lucro nos contadores da impressora. O projeto não muda.
+     */
+    fun registerPrint(p: Project, printerId: Long, times: Int, used: com.calc3d.app.domain.PrintUsage) = viewModelScope.launch {
         val input = p.input()?.let { resolveNow(it) } ?: run { toast("Projeto sem detalhes de cálculo"); return@launch }
         val r = CostEngine.calculate(input)
         val n = maxOf(1, times)
         var missing = 0.0
-        if (r.gramsByFilament.isNotEmpty()) missing = repo.consumeByColor(r.gramsByFilament.mapValues { it.value * n })
+        val grams = used.gramsByColor.filterValues { it > 0 }
+        if (grams.isNotEmpty()) missing = repo.consumeByColor(grams)
         repo.recordJob(PrintJob(printerId = printerId, name = p.name, projectId = p.id, pieces = r.pieces * n,
-            hours = input.hours * n, cost = r.totalCost * n, revenue = r.totalPrice * n))
+            hours = used.hours, cost = CostEngine.actualCost(input, used, n), revenue = r.totalPrice * n))
         // insumos/acessórios: 1 unidade de cada por peça
         val short = repo.consumeAccessories(input.accessories.groupBy { it.name }.mapValues { (r.pieces * n).toDouble() * it.value.size })
         changed()
-        toast("Impressão registrada" + (if (r.gramsByFilament.isNotEmpty()) " • estoque −${(r.gramsByFilament.values.sum() * n).toInt()} g" else "") +
+        toast("Impressão registrada" + (if (grams.isNotEmpty()) " • estoque −${Math.round(grams.values.sum())} g" else "") +
             (if (missing > 1) " (faltaram ${missing.toInt()} g)" else "") +
             if (short.isNotEmpty()) " • faltou: ${short.joinToString()}" else "")
     }
@@ -442,6 +543,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 filamentMode = if (chosen.isNotEmpty()) FilamentMode.PER_COLOR else it.filamentMode,
                 selectedFilaments = if (chosen.isNotEmpty()) chosen.keys.toList() else it.selectedFilaments,
                 colorGrams = if (chosen.isNotEmpty()) chosen.mapValues { e -> e.value.trimNum() } else it.colorGrams,
+                colorSwaps = if (chosen.isNotEmpty()) emptyMap() else it.colorSwaps,
+                savedSwaps = if (chosen.isNotEmpty()) emptyMap() else it.savedSwaps,
+                projectColors = if (chosen.isNotEmpty()) chosen.keys.toSet() else it.projectColors,
             )
         }
         _pending3mf.value = null
@@ -503,18 +607,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mode = input.mode, grams = input.grams.trimNum(), hours = input.hours.trimNum(),
         pieces = input.piecesPerTray.toString(), singleGrams = input.singleGrams.trimNum(),
         singleHours = input.singleHours.trimNum(), filamentMode = input.filamentMode,
-        selectedFilaments = input.filaments.map { it.colorId }.filter { it > 0 }.distinct(),
-        colorGrams = input.filaments.filter { it.colorId > 0 }.groupBy { it.colorId }.mapValues { e -> e.value.sumOf { it.grams }.trimNum() },
-            manualColors = input.filaments.filter { it.manual && it.colorId > 0 }.map { it.colorId }.toSet(),
         params = input.params.takeIf { sameDefaults(it, settings.value.params).not() },
         manualPrice = input.manualUnitPrice?.trimNum() ?: "", priceBase = input.priceBase,
-    )
+    ).withColors(input)
 
-    /** Troca a versão em edição na calculadora (guarda o que foi feito na versão anterior). */
+    /**
+     * Troca a versão em edição na calculadora (guarda o que foi feito na versão anterior, menos as cores trocadas e não
+     * salvas: elas só entram no projeto pela pergunta do botão Atualizar).
+     */
     fun selectVersionInCalc(id: Long) {
         val s = calc.value
-        val stored = withCurrentStored(s.versions, s.selectedVersion, buildInput())
+        if (id == s.selectedVersion) return
+        val kept = if (s.hasUnsavedSwaps) s.copy(colorSwaps = s.savedSwaps.mapValues { (from, to) ->
+            s.colorSwaps[from]?.copy(to = to) ?: ColorSwap(to, colors.value.firstOrNull { it.id == from }?.label ?: "")
+        }) else s
+        val stored = withCurrentStored(s.versions, s.selectedVersion, buildInput(kept))
         val v = stored.firstOrNull { it.id == id } ?: return
+        if (s.hasUnsavedSwaps) toast("As cores trocadas não foram salvas e saíram da versão anterior")
         _calc.value = stateFromInput(s.copy(versions = stored, selectedVersion = id), versionInput(buildInput(), v))
     }
 
@@ -523,6 +632,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (chosen.isEmpty()) { _calc.update { it.copy(versions = emptyList(), selectedVersion = 0) }; return }
         val keep = calc.value.versions.associateBy { it.id }
         val merged = chosen.map { keep[it.id]?.let { old -> it.copy(inputJson = old.inputJson, unitCost = old.unitCost, unitPrice = old.unitPrice) } ?: it }
+            .keepingLocal(calc.value.versions)
         val first = merged.firstOrNull { it.id == primary } ?: merged.first()
         val base = buildInput()
         _calc.value = stateFromInput(calc.value.copy(versions = merged, selectedVersion = first.id), versionInput(base, first))
@@ -532,7 +642,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun attachVersions(chosen: List<ProjectVersion>, primary: Long?) {
         if (chosen.isEmpty()) return
         val sel = chosen.firstOrNull { it.id == primary }?.id ?: chosen.first().id
-        _calc.update { it.copy(versions = chosen, selectedVersion = sel) }
+        _calc.update {
+            // versão criada no app continua sendo a do cálculo atual
+            val local = it.versions.any { v -> v.id == it.selectedVersion && v.isLocal }
+            it.copy(versions = chosen.keepingLocal(it.versions), selectedVersion = if (local) it.selectedVersion else sel)
+        }
     }
 
     /** Portfólio: troca a versão em uso do item e recalcula o preço. price: preço praticado a manter (primeira versão do item). */
@@ -555,11 +669,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setProjectVersions(p: Project, chosen: List<ProjectVersion>, primary: Long?, imageUrl: String = "") = viewModelScope.launch {
         // projeto sem imagem: usa a capa do MakerWorld
         val img = p.imageUrl.ifBlank { imageUrl.ifBlank { chosen.firstOrNull { it.id == primary }?.imageUrl ?: chosen.firstOrNull()?.imageUrl ?: "" } }
-        if (chosen.isEmpty()) {
-            repo.saveProject(p.copy(versionsJson = "", selectedVersion = 0, imageUrl = img)); changed(); return@launch
-        }
         val keep = p.versions().associateBy { it.id }
         val merged = chosen.map { keep[it.id]?.let { old -> it.copy(inputJson = old.inputJson, unitCost = old.unitCost, unitPrice = old.unitPrice) } ?: it }
+            .keepingLocal(p.versions())
+        if (merged.isEmpty()) {
+            repo.saveProject(p.copy(versionsJson = "", selectedVersion = 0, imageUrl = img)); changed(); return@launch
+        }
         val target = merged.firstOrNull { it.id == p.selectedVersion } ?: merged.firstOrNull { it.id == primary } ?: merged.first()
         val saved = p.copy(versionsJson = merged.versionsToJson(), imageUrl = img)
         repo.saveProject(saved)
@@ -658,7 +773,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteColor(c: FilamentColor) = viewModelScope.launch {
         repo.db.filaments().byColor(c.id).forEach { repo.db.filaments().delete(it) }
         repo.db.colors().delete(c); repo.recalcProjects(); changed()
-        _calc.update { it.copy(selectedFilaments = it.selectedFilaments - c.id) }
+        _calc.update {
+            val swaps = it.colorSwaps.filterValues { s -> s.to != c.id }
+            it.copy(selectedFilaments = if (c.id in swaps) it.selectedFilaments else it.selectedFilaments - c.id, colorSwaps = swaps)
+        }
     }
     fun addBrand(name: String) = viewModelScope.launch { repo.rememberBrand(name) }
 
@@ -750,7 +868,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return QuoteItem(projectId = s.projectId, name = s.name.ifBlank { "Peça" }, imageUrl = s.imageUrl,
             qty = if (s.mode == PrintMode.TRAY) r.pieces else 1, unitCost = r.unitCost, unitPrice = r.unitPrice,
             gramsPerPiece = perPiece, byColor = true, hoursPerPiece = (parseHours(s.hours) ?: 0.0) / maxOf(1, r.pieces),
-            accessories = accessories.value.filter { it.id in s.accessoryIds }.map { it.name })
+            accessories = accessories.value.filter { it.id in s.accessoryIds }.map { it.name },
+            colorNotes = calcColorChanges().clientNotes(s.name.ifBlank { "Peça" }))
     }
 
     fun projectAsQuoteItem(p: Project): QuoteItem {
@@ -760,7 +879,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             unitCost = r?.unitCost ?: p.unitCost, unitPrice = r?.unitPrice ?: p.unitPrice,
             gramsPerPiece = r?.gramsByFilament?.filterKeys { it > 0 }?.mapValues { it.value / r.pieces } ?: emptyMap(),
             byColor = true, hoursPerPiece = if (r != null) (input?.hours ?: 0.0) / maxOf(1, r.pieces) else 0.0,
-            accessories = input?.accessories?.map { it.name }.orEmpty())
+            accessories = input?.accessories?.map { it.name }.orEmpty(),
+            colorNotes = input?.colorChanges()?.clientNotes(p.name).orEmpty())
     }
 
     fun saveQuote(q: Quote, onSaved: (Long) -> Unit = {}) = viewModelScope.launch {
@@ -769,7 +889,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addItemToQuote(quoteId: Long?, clientName: String, item: QuoteItem, onDone: (Long) -> Unit) = viewModelScope.launch {
         val q = quoteId?.let { repo.db.quotes().get(it) } ?: Quote(clientName = clientName.ifBlank { "Cliente" })
-        val id = repo.saveQuote(q.copy(itemsJson = (q.items() + item).toJson()))
+        val id = repo.saveQuote(q.withItem(item))
         changed(); toast("Adicionado ao orçamento de ${q.clientName}")
         onDone(if (q.id != 0L) q.id else id)
     }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -56,6 +57,11 @@ import com.calc3d.app.data.DefaultPrinters
 import com.calc3d.app.data.Printer
 import com.calc3d.app.data.PrinterStats
 import com.calc3d.app.ui.MainViewModel
+import com.calc3d.app.domain.CalcInput
+import com.calc3d.app.domain.ColorGrams
+import com.calc3d.app.domain.CostEngine
+import com.calc3d.app.domain.PrintUsage
+import com.calc3d.app.ui.components.ColorDot
 import com.calc3d.app.ui.components.NumField
 import com.calc3d.app.ui.components.Pill
 import com.calc3d.app.ui.theme.Positive
@@ -244,25 +250,95 @@ fun PrinterPicker(vm: MainViewModel, selected: Long, onSelect: (Long) -> Unit, m
     }
 }
 
-/** Registrar impressão de um projeto: escolhe a impressora e quantas vezes imprimiu. */
+/**
+ * Registrar impressão de um projeto: mostra gramas (por cor) e tempo previstos, já preenchidos nos campos, para confirmar
+ * ou corrigir com o que a impressora gastou. Os valores são o total de todas as vezes que imprimiu.
+ */
 @Composable
-fun RegisterPrintDialog(vm: MainViewModel, projectName: String, onConfirm: (printerId: Long, times: Int) -> Unit, onDismiss: () -> Unit) {
+fun RegisterPrintDialog(
+    vm: MainViewModel, projectName: String, input: CalcInput,
+    onConfirm: (printerId: Long, times: Int, used: PrintUsage) -> Unit, onDismiss: () -> Unit,
+) {
     val printers by vm.printers.collectAsState()
     var printer by remember { mutableStateOf(printers.firstOrNull { it.isDefault }?.id ?: 0L) }
     var times by remember { mutableStateOf("1") }
+    // só o que foi digitado; o resto acompanha o previsto (e a quantidade de vezes)
+    var typedGrams by remember { mutableStateOf(mapOf<Long, String>()) }
+    var typedHours by remember { mutableStateOf<String?>(null) }
+    var typedMinutes by remember { mutableStateOf<String?>(null) }
+
+    val n = maxOf(1, times.toIntOrNull() ?: 1)
+    // projeto sem cores: uma linha só, com o total de plástico (sem baixa no estoque)
+    val hasColors = input.filaments.isNotEmpty()
+    val expected = (if (hasColors) CostEngine.expectedGrams(input) else listOf(ColorGrams(0, "Plástico", "", input.grams)))
+        .map { it.copy(grams = it.grams * n) }
+    val expectedMinutes = Math.round(input.hours * n * 60)
+    val hoursText = typedHours ?: (expectedMinutes / 60).toString()
+    val minutesText = typedMinutes ?: (expectedMinutes % 60).toString()
+    val used = expected.associate { it.key to (typedGrams[it.key]?.toNum() ?: if (it.key in typedGrams) null else it.grams) }
+    val usedMinutes = (hoursText.ifBlank { "0" }.toLongOrNull() ?: 0) * 60 + (minutesText.ifBlank { "0" }.toLongOrNull() ?: 0)
+    val expectedTotal = expected.sumOf { it.grams }
+    val usedTotal = used.values.sumOf { it ?: 0.0 }
+    val hours = if (usedMinutes == expectedMinutes) input.hours * n else usedMinutes / 60.0
+    val valid = used.values.all { it != null } && (times.toIntOrNull() ?: 0) > 0 && (hoursText + minutesText).isNotBlank()
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Registrar impressão") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(projectName, style = MaterialTheme.typography.titleSmall)
                 PrinterPicker(vm, printer, { printer = it })
                 NumField("Quantas vezes imprimiu", times, { times = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), decimal = false)
-                Text("Desconta o filamento do estoque e soma tempo, peças e lucro na impressora.",
+                HorizontalDivider()
+                Text("Confira com o que a impressora gastou" + if (n > 1) " no total das $n impressões" else "",
+                    style = MaterialTheme.typography.titleSmall)
+                expected.forEach { e ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasColors) ColorDot(e.colorHex, 26)
+                        Column(Modifier.weight(1f).padding(start = if (hasColors) 10.dp else 0.dp, end = 8.dp)) {
+                            Text(e.label, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                            Expected("${e.grams.trimNum()} g", used[e.key]?.let { it - e.grams }, "g")
+                        }
+                        NumField("Gasto", typedGrams[e.key] ?: e.grams.trimNum(), { typedGrams = typedGrams + (e.key to it) },
+                            Modifier.width(116.dp), suffix = "g")
+                    }
+                }
+                if (expected.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Total de plástico", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        Expected("${expectedTotal.trimNum()} g", usedTotal - expectedTotal, "g")
+                    }
+                    Text("${usedTotal.trimNum().ifBlank { "0" }} g", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Tempo", style = MaterialTheme.typography.bodyMedium)
+                        Expected((expectedMinutes / 60.0).hoursLabel().ifBlank { "0h" }, (usedMinutes - expectedMinutes).toDouble(), "min")
+                    }
+                    NumField("Horas", hoursText, { typedHours = it.filter(Char::isDigit).take(4) }, Modifier.width(80.dp), decimal = false)
+                    NumField("Min", minutesText, { typedMinutes = it.filter(Char::isDigit).take(4) }, Modifier.width(76.dp), decimal = false)
+                }
+                Text((if (hasColors) "O gasto informado sai do estoque e entra no custo e no lucro da impressora."
+                    else "O projeto não tem cores: entra no custo e no lucro da impressora, sem baixa de filamento no estoque.") +
+                    " O projeto não muda.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { FilledTonalButton(onClick = { onConfirm(printer, times.toIntOrNull() ?: 1); onDismiss() }) { Text("Registrar") } },
+        confirmButton = { FilledTonalButton(enabled = valid, onClick = {
+            onConfirm(printer, n, PrintUsage(if (hasColors) used.mapValues { it.value ?: 0.0 } else emptyMap(), usedTotal, hours)); onDismiss()
+        }) { Text("Registrar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
+}
+
+/** "previsto 100 g" e, se o gasto foi diferente, a diferença. */
+@Composable
+private fun Expected(value: String, diff: Double?, unit: String) {
+    val d = diff?.takeIf { kotlin.math.abs(it) >= 0.05 }
+    Column {
+        Text("previsto $value", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (d != null) Text((if (d > 0) "+" else "−") + kotlin.math.abs(d).trimNum() + " $unit", style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold, color = if (d > 0) MaterialTheme.colorScheme.error else Positive)
+    }
 }

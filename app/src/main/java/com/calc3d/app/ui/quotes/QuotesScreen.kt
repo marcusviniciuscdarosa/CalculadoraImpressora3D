@@ -26,6 +26,8 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Search
 import com.calc3d.app.ui.components.AlertDialog
+import com.calc3d.app.data.withItem
+import com.calc3d.app.data.withoutItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -260,7 +262,7 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
                             v.toNum()?.let { n -> val l = items.toMutableList(); l[i] = it0.copy(unitPrice = n); draft = q.copy(itemsJson = l.toJson()) }
                         }, Modifier.width(110.dp))
                         IconButton(onClick = {
-                            val l = items.toMutableList(); l.removeAt(i); draft = q.copy(itemsJson = l.toJson())
+                            draft = q.withoutItem(i)
                         }) { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) }
                     }
                 }
@@ -346,7 +348,7 @@ fun QuoteDetailScreen(vm: MainViewModel, quoteId: Long, contentPadding: PaddingV
                     LazyColumn(Modifier.heightIn(max = 400.dp)) {
                         items(projects.filter { it.name.contains(search, true) }.sortedBy { com.calc3d.app.domain.ColorNames.normalize(it.name) }, key = { it.id }) { p ->
                             Row(Modifier.fillMaxWidth().clickable {
-                                draft = q.copy(itemsJson = (items + vm.projectAsQuoteItem(p)).toJson()); pickProject = false
+                                draft = q.withItem(vm.projectAsQuoteItem(p)); pickProject = false
                             }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 ProjectImage(p.imageUrl, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
                                 Text(p.name, Modifier.weight(1f), maxLines = 1)

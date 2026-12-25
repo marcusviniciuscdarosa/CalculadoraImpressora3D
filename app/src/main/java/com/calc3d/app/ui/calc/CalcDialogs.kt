@@ -149,6 +149,37 @@ fun VersionChecklist(
     }
 }
 
+/** Atualizar com cores trocadas: grava no projeto aberto ou cria uma versão personalizada, deixando o original como está. */
+@Composable
+fun ColorSwapSaveDialog(
+    changes: List<com.calc3d.app.data.ColorChange>, versionTitle: String, suggestedTitle: String,
+    onUpdate: () -> Unit, onCreate: (title: String) -> Unit, onDismiss: () -> Unit,
+) {
+    var title by remember { mutableStateOf(suggestedTitle) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Você trocou cores do projeto") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (changes.isEmpty()) Text("As cores originais foram restauradas.")
+                changes.forEach { Text("${it.from} → ${it.to}", style = MaterialTheme.typography.titleSmall) }
+                HorizontalDivider()
+                Text("Criar um projeto novo guarda estas cores como uma versão “Personalizado” do projeto. O original não muda.",
+                    style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(title, { title = it }, label = { Text("Nome da nova versão") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.Button(onClick = { onCreate(title) }, enabled = title.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Text("Criar projeto novo")
+                }
+                HorizontalDivider()
+                Text("Atualizar grava as cores e os valores em ${if (versionTitle.isBlank()) "seu projeto" else "“$versionTitle”"}, no lugar dos atuais.",
+                    style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onUpdate, modifier = Modifier.fillMaxWidth()) { Text("Atualizar este projeto") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
 @Composable
 fun SaveProjectDialog(
     initialName: String, initialDescription: String, initialUrl: String, initialImage: String, isUpdate: Boolean,

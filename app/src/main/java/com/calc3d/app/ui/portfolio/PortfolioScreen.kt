@@ -78,6 +78,7 @@ import com.calc3d.app.ui.MainViewModel
 import com.calc3d.app.ui.calc.AddToQuoteDialog
 import com.calc3d.app.ui.calc.ProjectMetaFields
 import com.calc3d.app.ui.components.EmptyState
+import com.calc3d.app.ui.components.CustomTag
 import com.calc3d.app.ui.components.Pill
 import com.calc3d.app.ui.components.ProjectImage
 import com.calc3d.app.ui.components.StatLine
@@ -264,14 +265,19 @@ fun CollectionPicker(vm: MainViewModel, selected: Long, onSelect: (Long) -> Unit
 private fun ProjectCard(p: Project, price: String, onClick: () -> Unit) {
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick)) {
         ProjectImage(p.imageUrl, Modifier.fillMaxSize())
+        val versions = remember(p.versionsJson) { p.versions() }
         // selos pequenos no canto
         val tags = listOfNotNull(
             "${p.pieces}pç".takeIf { p.isTray },
-            p.versions().size.takeIf { it > 1 }?.let { "${it}v" },
+            versions.size.takeIf { it > 1 }?.let { "${it}v" },
         )
-        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White,
-            modifier = Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(50))
-                .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 1.dp))
+        Column(Modifier.align(Alignment.TopStart).padding(4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 1.dp))
+            // o projeto tem versão criada no app com outras cores
+            if (versions.any { it.custom }) CustomTag()
+        }
         // nome e preço sobre um degradê, para ler em cima de qualquer foto
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
@@ -415,8 +421,9 @@ fun ProjectDetailScreen(
         confirmButton = { TextButton(onClick = { confirmDelete = false; vm.deleteProject(p); onDeleted() }) { Text("Excluir") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
     )
-    if (registering) com.calc3d.app.ui.settings.RegisterPrintDialog(vm, p.name,
-        onConfirm = { printer, times -> vm.registerPrint(p, printer, times) }, onDismiss = { registering = false })
+    if (registering && input != null) com.calc3d.app.ui.settings.RegisterPrintDialog(vm,
+        listOfNotNull(p.name, p.versions().firstOrNull { it.id == p.selectedVersion }?.title).joinToString(" • "), vm.resolveNow(input),
+        onConfirm = { printer, times, used -> vm.registerPrint(p, printer, times, used) }, onDismiss = { registering = false })
     if (manageVersions) {
         if (p.makerWorldUrl.isBlank()) {
             AlertDialog(onDismissRequest = { manageVersions = false }, title = { Text("Sem link do MakerWorld") },
@@ -514,6 +521,7 @@ fun NewProjectDialog(
 /** Seletor de versão do item: cada linha mostra nome, tempo, peso e o preço calculado daquela versão. */
 @Composable
 private fun VersionSelector(vm: MainViewModel, p: Project, onManage: () -> Unit) {
+    var deleting by remember { mutableStateOf<com.calc3d.app.data.ProjectVersion?>(null) }
     val versions = p.versions().sortedBy { norm(it.title) }
     val base = p.input()
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
@@ -533,14 +541,27 @@ private fun VersionSelector(vm: MainViewModel, p: Project, onManage: () -> Unit)
                     ProjectImage(v.imageUrl, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
                     Column(Modifier.weight(1f)) {
                         Text(v.title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 2)
+                        if (v.custom) CustomTag(Modifier.padding(vertical = 2.dp))
                         Text(listOfNotNull(v.hours.takeIf { it > 0 }?.hoursLabel(), v.grams.takeIf { it > 0 }?.let { "${it.trimNum()} g" })
                             .joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text((if (selected) p.unitPrice else r!!.unitPrice).brl(), style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                    if (v.custom) IconButton(onClick = { deleting = v }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.Delete, "Excluir ${v.title}", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
+    }
+    deleting?.let { v ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Excluir “${v.title}”?") },
+            text = { Text("Só esta versão personalizada sai do portfólio. Orçamentos que já a usam não mudam.") },
+            confirmButton = { TextButton(onClick = { deleting = null; vm.deleteCustomVersion(p, v.id) }) { Text("Excluir") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
+        )
     }
 }
 

@@ -220,7 +220,8 @@ class Repository(private val ctx: Context) {
         val linked = input.copy(filaments = input.filaments.map { u ->
             val cid = if (u.colorId > 0) u.colorId else rollsById[u.filamentId]?.colorId ?: 0L
             val c = colorsById[cid]
-            u.copy(colorId = cid, label = c?.label ?: u.label, colorHex = c?.hex ?: u.colorHex)
+            u.copy(colorId = cid, label = c?.label ?: u.label, colorHex = c?.hex ?: u.colorHex,
+                originalLabel = colorsById[u.originalColorId]?.label ?: u.originalLabel)
         })
         return linked.copy(
             params = defaultPrice(input.params, stockAverage),

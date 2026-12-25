@@ -148,4 +148,23 @@ class CostEngineTest {
         assertEquals(5.0, r.unit.filament, 1e-9)          // 50 g x R$100/kg, ignora o preço das cores
         assertEquals(30.0, r.gramsByFilament[1L]!!, 1e-9) // estoque continua por cor
     }
+
+    @Test fun gastoRealSubstituiOPrevisto() {
+        val input = CalcInput(hours = 2.0, filamentMode = FilamentMode.PER_COLOR, params = CostParams(failureRate = 0.05),
+            filaments = listOf(
+                FilamentUse(colorId = 1, label = "Preto", colorHex = "#000000", pricePerKg = 100.0, grams = 60.0),
+                FilamentUse(colorId = 1, label = "Preto", colorHex = "#000000", pricePerKg = 100.0, grams = 40.0),
+                FilamentUse(colorId = 2, label = "Branco", colorHex = "#FFFFFF", pricePerKg = 200.0, grams = 50.0)))
+        assertEquals(mapOf(1L to 100.0, 2L to 50.0), CostEngine.expectedGrams(input).associate { it.key to it.grams })
+        val noFailure = CostEngine.calculate(input.copy(params = input.params.copy(failureRate = 0.0))).totalCost
+        assertEquals(noFailure * 2, CostEngine.actualCost(input, PrintUsage(mapOf(1L to 200.0, 2L to 100.0), 300.0, 4.0), 2), 1e-9)
+        // 10 g a mais de Preto a R$ 100/kg = R$ 1,00
+        assertEquals(noFailure + 1, CostEngine.actualCost(input, PrintUsage(mapOf(1L to 110.0, 2L to 50.0), 160.0, 2.0), 1), 1e-9)
+    }
+
+    @Test fun previstoSemGramasPorCorDivideOTotal() {
+        val uses = listOf(FilamentUse(colorId = 1, label = "A", colorHex = "", pricePerKg = 1.0), FilamentUse(colorId = 2, label = "B", colorHex = "", pricePerKg = 1.0))
+        assertEquals(listOf(40.0, 40.0), CostEngine.expectedGrams(CalcInput(grams = 80.0, filaments = uses)).map { it.grams })
+        assertEquals(emptyList<ColorGrams>(), CostEngine.expectedGrams(CalcInput(grams = 80.0)))
+    }
 }

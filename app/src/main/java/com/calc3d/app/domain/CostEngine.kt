@@ -27,7 +27,13 @@ data class FilamentUse(
     val grams: Double = 0.0,
     /** true = cor informada à mão (editável); false = veio de 3MF/MakerWorld (travada). */
     val manual: Boolean = false,
-)
+    /** Cor original do projeto quando esta foi usada no lugar dela (0 = sem troca). */
+    val originalColorId: Long = 0,
+    val originalLabel: String = "",
+) {
+    /** Cor que identifica o uso no projeto: a original, mesmo quando trocada. */
+    val projectColorId: Long get() = if (originalColorId > 0) originalColorId else colorId
+}
 
 @Serializable
 data class AccessoryUse(val name: String, val cost: Double)
@@ -144,7 +150,33 @@ data class CalcResult(
 /** Chave de estoque: a cor; em projetos antigos sem cor, o rolo (número negativo para não colidir). */
 fun FilamentUse.stockKey(): Long = if (colorId > 0) colorId else -filamentId
 
+/** Gramas de uma cor numa impressão (chave de estoque), como o projeto prevê, sem a margem de falhas. */
+data class ColorGrams(val key: Long, val label: String, val colorHex: String, val grams: Double)
+
+/** O que a impressora gastou de verdade, no total das impressões registradas. */
+data class PrintUsage(val gramsByColor: Map<Long, Double>, val grams: Double, val hours: Double)
+
 object CostEngine {
+
+    /** Gramas previstos por cor em uma impressão. Vazio se o projeto não tem cores. */
+    fun expectedGrams(input: CalcInput): List<ColorGrams> {
+        val known = input.filaments.sumOf { it.grams } > 0
+        val share = if (input.filaments.isEmpty()) 0.0 else input.grams / input.filaments.size
+        return input.filaments.groupBy { it.stockKey() }.map { (key, uses) ->
+            ColorGrams(key, uses.first().label, uses.first().colorHex, uses.sumOf { if (known) it.grams else share })
+        }
+    }
+
+    /** Custo do que foi gasto em [times] impressões. O gasto é medido, então a margem de falhas não entra. */
+    fun actualCost(input: CalcInput, used: PrintUsage, times: Int): Double {
+        val n = max(1, times)
+        val expected = expectedGrams(input)
+        val filaments = expected.map { e ->
+            input.filaments.first { it.stockKey() == e.key }.copy(grams = (used.gramsByColor[e.key] ?: 0.0) / n)
+        }
+        return calculate(input.copy(filaments = filaments, grams = used.grams / n, hours = used.hours / n,
+            params = input.params.copy(failureRate = 0.0))).totalCost * n
+    }
 
     /** R$/kg efetivo do material conforme o modo de filamento. */
     fun effectivePricePerKg(input: CalcInput): Double {

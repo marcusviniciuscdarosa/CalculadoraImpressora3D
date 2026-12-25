@@ -176,7 +176,12 @@ data class ProjectVersion(
     val inputJson: String = "",
     val unitCost: Double = 0.0,
     val unitPrice: Double = 0.0,
+    /** true = criada no app com cores trocadas (não existe no MakerWorld). */
+    val custom: Boolean = false,
 ) {
+    /** Criada no app: os ids do MakerWorld são sempre positivos. */
+    val isLocal: Boolean get() = id < 0
+
     fun input(): CalcInput? = inputJson.takeIf { it.isNotBlank() }?.let {
         runCatching { AppJson.decodeFromString<CalcInput>(it) }.getOrNull()
     }
@@ -205,6 +210,8 @@ data class QuoteItem(
     val accessories: List<String> = emptyList(),
     /** Horas de impressão por peça (para o contador da impressora). 0 = desconhecido (itens antigos). */
     val hoursPerPiece: Double = 0.0,
+    /** Linhas sobre cores trocadas que este item pôs nas observações para o cliente. */
+    val colorNotes: List<String> = emptyList(),
 )
 
 @Serializable

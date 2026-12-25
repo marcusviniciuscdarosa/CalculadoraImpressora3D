@@ -165,6 +165,7 @@ fun AppRoot(vm: MainViewModel) {
     val quotes by vm.quotes.collectAsState()
 
     var saveDialog by remember { mutableStateOf(false) }
+    var swapDialog by remember { mutableStateOf(false) }
     var quoteDialog by remember { mutableStateOf(false) }
     var newQuoteDialog by remember { mutableStateOf(false) }
     var rollEdit by remember { mutableStateOf<RollEdit?>(null) }
@@ -255,7 +256,7 @@ fun AppRoot(vm: MainViewModel) {
     ) { padding ->
         NavHost(nav, startDestination = "calc", modifier = Modifier.fillMaxSize()) {
             composable("calc") {
-                CalcScreen(vm, padding, onSaveRequest = { saveDialog = true }, onQuoteRequest = { quoteDialog = true })
+                CalcScreen(vm, padding, onSaveRequest = { if (calc.hasUnsavedSwaps) swapDialog = true else saveDialog = true }, onQuoteRequest = { quoteDialog = true })
             }
             composable("portfolio") {
                 PortfolioScreen(vm, padding, onOpenProject = { id -> nav.navigate("project/$id") },
@@ -285,6 +286,14 @@ fun AppRoot(vm: MainViewModel) {
         }
     }
 
+    if (swapDialog) com.calc3d.app.ui.calc.ColorSwapSaveDialog(
+        changes = vm.calcColorChanges(),
+        versionTitle = calc.versions.firstOrNull { it.id == calc.selectedVersion }?.title ?: calc.name,
+        suggestedTitle = remember { vm.suggestedVersionTitle() },
+        onUpdate = { swapDialog = false; vm.saveProject() },
+        onCreate = { swapDialog = false; vm.saveAsCustomVersion(it) },
+        onDismiss = { swapDialog = false },
+    )
     if (saveDialog) SaveProjectDialog(
         calc.name, calc.description, calc.url, calc.imageUrl, isUpdate = calc.projectId != null,
         onSave = { n, d, u, i ->

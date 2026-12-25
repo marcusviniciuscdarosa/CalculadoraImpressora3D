@@ -131,7 +131,8 @@ object QuoteExporter {
         if (q.deliveryAt > 0) { y += 16f; line("Expectativa de entrega", q.deliveryAt.date()) }
         y += 40f
         if (q.notes.isNotBlank()) {
-            q.notes.lines().forEach { l -> y += 38f; c?.drawText(l.take(60), PAD, y, body) }
+            q.notes.lines().flatMap { l -> wrapText(l, W - 2 * PAD) { body.measureText(it) } }
+                .forEach { l -> y += 38f; c?.drawText(l, PAD, y, body) }
             y += 16f
         }
         val footer = QuoteText.footer(q, s)

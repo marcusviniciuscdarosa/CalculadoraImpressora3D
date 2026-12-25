@@ -122,6 +122,7 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
                         Text(if (s.projectId != null) "Editando projeto do portfólio" else "Novo cálculo",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (s.versions.any { it.id == s.selectedVersion && it.custom }) com.calc3d.app.ui.components.CustomTag()
                     TextButton(onClick = vm::newCalc) { Text("Novo") }
                 }
             }
@@ -135,7 +136,8 @@ fun CalcScreen(vm: MainViewModel, contentPadding: PaddingValues, onSaveRequest: 
                         items(ordered.size) { i ->
                             val v = ordered[i]
                             FilterChip(selected = v.id == s.selectedVersion, onClick = { vm.selectVersionInCalc(v.id) },
-                                label = { Text(v.title, maxLines = 1) })
+                                label = { Text(v.title, maxLines = 1) },
+                                trailingIcon = if (v.custom) ({ com.calc3d.app.ui.components.CustomTag() }) else null)
                         }
                     }
                 }
@@ -406,7 +408,12 @@ private fun FilamentCard(
     defaultPrice: Double, r: CalcResult,
 ) {
     val byId = summaries.associateBy { it.color.id }
-    val colors = s.selectedFilaments.mapNotNull { byId[it] }
+    // uma linha por cor do projeto; se foi trocada, mostra a cor do estoque usada no lugar
+    val rows = s.selectedFilaments.mapNotNull { id ->
+        val swapped = s.colorSwaps[id]?.let { byId[it.to] }
+        (swapped ?: byId[id])?.let { ColorRow(id, it, swapped != null) }
+    }
+    val colors = rows.map { it.cs }.distinctBy { it.color.id }
     val useColors = colors.isNotEmpty() && s.filamentMode != FilamentMode.DEFAULT
     val needs = colors.associate { it.color.id to (r.gramsByFilament[it.color.id] ?: 0.0) }
     val missing = colors.filter { (needs[it.color.id] ?: 0.0) > it.stockG + 0.5 }
@@ -414,6 +421,7 @@ private fun FilamentCard(
     val bad = MaterialTheme.colorScheme.error
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var picking by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf<Long?>(null) }
     var showSlicer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var slicerPhoto by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
     val takeSlicer = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -495,11 +503,16 @@ private fun FilamentCard(
                 Text("Importe um .3mf, um link do MakerWorld, fotografe a tela do fatiador ou adicione as cores à mão.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            colors.forEach { cs ->
-                val manual = cs.color.id in s.manualColors
-                val need = needs[cs.color.id] ?: 0.0
-                val short = need > cs.stockG + 0.5
-                val after = cs.stockG - need
+            rows.forEach { row ->
+                val cs = row.cs
+                val manual = row.id in s.manualColors
+                // duas cores do projeto podem virar a mesma cor: o estoque considera a soma, e a linha mostra a parte dela
+                val total = needs[cs.color.id] ?: 0.0
+                val same = rows.filter { it.cs.color.id == cs.color.id }
+                val sameGrams = same.sumOf { s.colorGrams[it.id]?.toNum() ?: 0.0 }
+                val need = if (sameGrams > 0) total * (s.colorGrams[row.id]?.toNum() ?: 0.0) / sameGrams else total / same.size
+                val short = total > cs.stockG + 0.5
+                val after = cs.stockG - total
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (useColors) 1f else 0.55f))
                     .padding(12.dp)) {
@@ -509,11 +522,13 @@ private fun FilamentCard(
                             Text(cs.color.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                             Text(cs.color.materialLabel + if (manual) " • manual" else "", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (row.swapped) Text("no lugar de ${byId[row.id]?.color?.label ?: s.colorSwaps[row.id]?.fromLabel}",
+                                style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
                         }
                         if (manual) {
-                            NumField("gramas", s.colorGrams[cs.color.id] ?: "", { vm.setManualGrams(cs.color.id, it) },
+                            NumField("gramas", s.colorGrams[row.id] ?: "", { vm.setManualGrams(row.id, it) },
                                 Modifier.width(116.dp), suffix = "g")
-                            IconButton(onClick = { vm.removeManualColor(cs.color.id) }) {
+                            IconButton(onClick = { vm.removeManualColor(row.id) }) {
                                 Icon(Icons.Outlined.Close, "Remover ${cs.color.name}")
                             }
                         } else Column(horizontalAlignment = Alignment.End) {
@@ -523,7 +538,7 @@ private fun FilamentCard(
                     }
                     Spacer(Modifier.height(8.dp))
                     // barra: quanto do estoque esta impressão consome
-                    val frac = if (cs.stockG > 0) (need / cs.stockG).toFloat().coerceIn(0f, 1f) else 1f
+                    val frac = if (cs.stockG > 0) (total / cs.stockG).toFloat().coerceIn(0f, 1f) else 1f
                     Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
                         Box(Modifier.fillMaxWidth(frac).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(if (short) bad else ok))
                     }
@@ -534,13 +549,27 @@ private fun FilamentCard(
                         Text(if (short) "  faltam ${(-after).toInt()} g • ${cs.stockG.toInt()} g restantes"
                             else "  ${cs.stockG.toInt()} g restantes • sobram ${after.toInt()} g",
                             style = MaterialTheme.typography.bodySmall, fontWeight = if (short) FontWeight.Bold else FontWeight.Normal,
-                            color = if (short) bad else MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = if (short) bad else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        if (s.projectId != null && row.id in s.projectColors) TextButton(onClick = { swapping = row.id }) { Text("Trocar cor") }
                     }
                 }
             }
         }
     }
 
+    swapping?.let { id ->
+        val row = rows.firstOrNull { it.id == id }
+        val original = byId[id]?.color?.label ?: s.colorSwaps[id]?.fromLabel ?: ""
+        ManualColorDialog(
+            title = "Trocar $original por",
+            empty = "Não há outra cor em estoque.",
+            options = summaries.filter { !it.color.archived && it.stockG > 0 && it.color.id != id && it.color.id != row?.cs?.color?.id }
+                .sortedBy { com.calc3d.app.domain.ColorNames.normalize(it.color.label) },
+            onRestore = if (row?.swapped == true) ({ vm.swapColor(id, id); swapping = null }) else null,
+            onPick = { vm.swapColor(id, it); swapping = null },
+            onDismiss = { swapping = null },
+        )
+    }
     if (picking) ManualColorDialog(
         options = summaries.filter { !it.color.archived && it.color.id !in s.selectedFilaments }
             .sortedBy { com.calc3d.app.domain.ColorNames.normalize(it.color.label) },
@@ -550,14 +579,20 @@ private fun FilamentCard(
     if (showSlicer) SlicerResultDialog(vm) { showSlicer = false }
 }
 
-/** Lista das cores cadastradas que ainda não estão no projeto: círculo, nome, material e estoque. */
+/** Uma cor do projeto (id = a original) e a cor do estoque que será impressa. */
+private class ColorRow(val id: Long, val cs: com.calc3d.app.data.ColorSummary, val swapped: Boolean)
+
+/** Lista de cores cadastradas para escolher: círculo, nome, material e estoque. */
 @Composable
-private fun ManualColorDialog(options: List<com.calc3d.app.data.ColorSummary>, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+private fun ManualColorDialog(
+    options: List<com.calc3d.app.data.ColorSummary>, onPick: (Long) -> Unit, onDismiss: () -> Unit,
+    title: String = "Adicionar cor", empty: String = "Não há outra cor cadastrada para adicionar.", onRestore: (() -> Unit)? = null,
+) {
     com.calc3d.app.ui.components.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Adicionar cor") },
+        title = { Text(title) },
         text = {
-            if (options.isEmpty()) Text("Não há outra cor cadastrada para adicionar.")
+            if (options.isEmpty()) Text(empty)
             else LazyColumn {
                 items(options.size) { i ->
                     val o = options[i]
@@ -574,6 +609,7 @@ private fun ManualColorDialog(options: List<com.calc3d.app.data.ColorSummary>, o
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = onRestore?.let { { TextButton(onClick = it) { Text("Voltar à original") } } },
     )
 }
 
