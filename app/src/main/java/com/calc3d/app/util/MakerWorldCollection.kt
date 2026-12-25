@@ -56,7 +56,8 @@ private const val COLLECTION_JS = """
     var fd=pp.favoriteDesigns||{}; if(fd.total) out.total=Math.max(out.total, fd.total);
     (fd.hits||[]).forEach(function(h){ add(h.id, h.titleTranslated||h.title, h.cover); });
   }catch(e){}
-  if(!out.title){ var h=document.querySelector('h1'); if(h) out.title=h.textContent.trim(); }
+  // sem __NEXT_DATA__ não é página do MakerWorld (ex.: verificação de segurança): o h1 não é o nome da coleção
+  if(!out.title && document.getElementById('__NEXT_DATA__')){ var h=document.querySelector('h1'); if(h) out.title=h.textContent.trim(); }
   document.querySelectorAll('a[href*="/models/"]').forEach(function(a){
     var m=(a.getAttribute('href')||'').match(/\/models\/(\d+)/); if(!m) return;
     var img=a.querySelector('img'); var t=(img&&img.getAttribute('alt'))||a.getAttribute('title')||a.textContent.trim();
@@ -103,7 +104,7 @@ fun MakerWorldCollectionFetcher(url: String, onResult: (MwCollection) -> Unit) {
             delay(800); waited++
             val c = parseCollection(wv.eval(COLLECTION_JS))
             if (c == null || (c.items.isEmpty() && c.title.isBlank())) {
-                if (waited == 12) { showPage = true; status = "Se a coleção for privada, entre na sua conta abaixo (e-mail e senha) e toque em Tentar de novo." }
+                if (waited == 12) { showPage = true; status = "Se o site pedir verificação, conclua abaixo. Se a coleção for privada, entre na sua conta (e-mail e senha) e toque em Tentar de novo." }
                 continue
             }
             if (best == null || c.items.size > best.items.size) { best = c; stale = 0 } else stale++

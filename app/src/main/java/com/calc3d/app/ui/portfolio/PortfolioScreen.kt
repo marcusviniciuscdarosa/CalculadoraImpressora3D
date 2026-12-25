@@ -567,6 +567,44 @@ private fun VersionSelector(vm: MainViewModel, p: Project, onManage: () -> Unit)
 
 @Suppress("unused") private val keepWidth = Modifier.width(0.dp)
 
+/** Pergunta, uma por vez, se uma coleção do MakerWorld entra na coleção do app de mesmo nome ou fica separada. */
+private class MergeAsker(private val vm: MainViewModel) {
+    var asking by mutableStateOf<com.calc3d.app.data.ProjectCollection?>(null)
+        private set
+    private var answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+
+    /** id da coleção do app em que mesclar; null = não há outra com o mesmo nome, ou é para manter separadas. */
+    suspend fun mergeInto(title: String, url: String): Long? {
+        val same = vm.sameNameCollection(title, url) ?: return null
+        answer = kotlinx.coroutines.CompletableDeferred()
+        asking = same
+        try { return if (answer.await()) same.id else null } finally { asking = null }
+    }
+    fun reply(merge: Boolean) { answer.complete(merge) }
+}
+
+@Composable
+private fun MergeQuestion(vm: MainViewModel, asker: MergeAsker) {
+    val c = asker.asking ?: return
+    val projects by vm.projects.collectAsState()
+    AlertDialog(
+        onDismissRequest = {},   // só sai escolhendo
+        icon = { Icon(Icons.Outlined.Folder, null) },
+        title = { Text("Já existe uma coleção “${c.description}”") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Ela só existe no app e tem ${projects.count { it.collectionId == c.id }} projeto(s). A do MakerWorld tem o mesmo nome.")
+                Text("Mesclar: os modelos do MakerWorld entram nela, e ela passa a ser sincronizada. O que você pôs à mão continua lá.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("Manter separadas: a sua não muda, e a do MakerWorld vira outra coleção com o mesmo nome.",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = { TextButton(onClick = { asker.reply(true) }) { Text("Mesclar") } },
+        dismissButton = { TextButton(onClick = { asker.reply(false) }) { Text("Manter separadas") } },
+    )
+}
+
 /** Importar uma coleção do MakerWorld para uma coleção do app. */
 @Composable
 fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () -> Unit, onImported: (Long) -> Unit) {
@@ -585,6 +623,9 @@ fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () 
     var lastCollectionId by remember { mutableStateOf<Long?>(null) }
     var coll by remember { mutableStateOf<com.calc3d.app.util.MwCollection?>(null) }
     var checked by remember { mutableStateOf(setOf<Long>()) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val asker = remember { MergeAsker(vm) }
+    var importing by remember { mutableStateOf(false) }
     val have = projects.mapNotNull { com.calc3d.app.util.makerWorldModelId(it.makerWorldUrl) }.toSet()
 
     AlertDialog(
@@ -605,16 +646,21 @@ fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () 
                     androidx.compose.runtime.key(cur.id) {
                         com.calc3d.app.util.MakerWorldCollectionFetcher(cur.url) { c ->
                             val fixed = if (c.title.isBlank()) c.copy(title = cur.title) else c
-                            vm.importMakerWorldCollection(fixed, fixed.items, cur.url) { id -> lastCollectionId = id }
-                            queue = queue.drop(1)
-                            if (queue.isEmpty()) onDismiss()
+                            scope.launch {
+                                val into = asker.mergeInto(fixed.title, cur.url)
+                                vm.importMakerWorldCollection(fixed, fixed.items, cur.url, into) { id -> lastCollectionId = id }.join()
+                                queue = queue.drop(1)
+                                if (queue.isEmpty()) onDismiss()
+                            }
                         }
                     }
                 } else if (loading && isProfile(url) && refs == null) com.calc3d.app.util.MakerWorldProfileCollectionsFetcher(url) { list ->
                     refs = list; loading = false; refsChecked = list.map { it.id }.toSet()
                     vm.rememberMakerWorldProfile(url)   // permite "Sincronizar tudo" depois
-                } else if (loading && coll == null && isOne(url)) com.calc3d.app.util.MakerWorldCollectionFetcher(url) { c ->
-                    coll = c; loading = false; checked = c.items.map { it.modelId }.toSet()
+                } else if (loading && coll == null && isOne(url)) androidx.compose.runtime.key(url) {   // link editado: abre a página de novo
+                    com.calc3d.app.util.MakerWorldCollectionFetcher(url) { c ->
+                        coll = c; loading = false; checked = c.items.map { it.modelId }.toSet()
+                    }
                 }
                 if (queue.isEmpty()) refs?.let { list ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -665,20 +711,26 @@ fun ImportCollectionDialog(vm: MainViewModel, initialUrl: String, onDismiss: () 
             if (refs != null) TextButton(enabled = refsChecked.isNotEmpty() && queue.isEmpty(), onClick = {
                 queue = refs!!.filter { it.id in refsChecked }.sortedBy { norm(it.title) }; queueTotal = queue.size
             }) { Text(if (queue.isEmpty()) "Importar ${refsChecked.size} coleções" else "Importando…") }
-            else TextButton(enabled = coll != null && checked.isNotEmpty(), onClick = {
+            else TextButton(enabled = coll != null && checked.isNotEmpty() && !importing, onClick = {
                 val c = coll ?: return@TextButton
-                vm.importMakerWorldCollection(c, c.items.filter { it.modelId in checked }, url) { id -> onImported(id) }
-                onDismiss()
+                importing = true
+                scope.launch {
+                    val into = asker.mergeInto(c.title, url)
+                    vm.importMakerWorldCollection(c, c.items.filter { it.modelId in checked }, url, into) { id -> onImported(id) }
+                    onDismiss()
+                }
             }) { Text("Importar ${checked.size}") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
+    MergeQuestion(vm, asker)
 }
 
 
 /**
  * Sincroniza com o MakerWorld: uma coleção (only) ou todas. Em "todas", se o app conhece sua página
- * "Minhas coleções", também traz coleções novas. Modelos novos entram; os removidos lá saem da coleção (sem apagar).
+ * "Minhas coleções", também traz coleções novas. Modelos novos entram; os removidos lá saem da coleção (sem apagar),
+ * menos os que você pôs à mão.
  */
 @Composable
 fun SyncCollectionsDialog(vm: MainViewModel, only: com.calc3d.app.data.ProjectCollection?, onDismiss: () -> Unit) {
@@ -692,6 +744,9 @@ fun SyncCollectionsDialog(vm: MainViewModel, only: com.calc3d.app.data.ProjectCo
     var total by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     val results = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    val asker = remember { MergeAsker(vm) }
+    // o link colado já é de outra coleção do app: não vincula duas coleções à mesma
+    val taken = only?.let { o -> com.calc3d.app.data.CollectionSync.linked(collections.filter { it.id != o.id }, linkUrl) }
 
     fun start(list: List<Pair<String, String>>) { queue = list; total = list.size }
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -711,7 +766,8 @@ fun SyncCollectionsDialog(vm: MainViewModel, only: com.calc3d.app.data.ProjectCo
                     Text("Esta coleção ainda não está vinculada. Cole o link da coleção correspondente no MakerWorld:",
                         style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(linkUrl, { linkUrl = it.trim() }, Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text("Link da coleção") },
+                        label = { Text("Link da coleção") }, isError = taken != null,
+                        supportingText = taken?.let { t -> { Text("Este link já está vinculado à coleção “${t.description}”.") } },
                         trailingIcon = { if (linkUrl.isNotEmpty()) IconButton(onClick = { linkUrl = "" }) { Icon(Icons.Outlined.Close, "Limpar") } })
                 }
                 if (listing && profile != null) com.calc3d.app.util.MakerWorldProfileCollectionsFetcher(profile) { refs ->
@@ -732,7 +788,9 @@ fun SyncCollectionsDialog(vm: MainViewModel, only: com.calc3d.app.data.ProjectCo
                             busy = true
                             scope.launch {
                                 val fixed = if (c.title.isBlank()) c.copy(title = n) else c
-                                results += vm.syncMakerWorldCollection(fixed, fixed.items, u, removeMissing = true).summary
+                                // no botão da coleção, vai sempre para ela, qualquer que seja o nome no MakerWorld
+                                val into = only?.id ?: asker.mergeInto(fixed.title, u)
+                                results += vm.syncMakerWorldCollection(fixed, fixed.items, u, removeMissing = true, into = into).summary
                                 busy = false
                                 queue = q.drop(1)
                             }
@@ -750,10 +808,11 @@ fun SyncCollectionsDialog(vm: MainViewModel, only: com.calc3d.app.data.ProjectCo
         },
         confirmButton = {
             if (only != null && only.sourceUrl.isBlank() && queue == null) TextButton(
-                enabled = com.calc3d.app.util.isMakerWorldCollection(linkUrl),
+                enabled = com.calc3d.app.util.isMakerWorldCollection(linkUrl) && taken == null,
                 onClick = { start(listOf(linkUrl to only.description)) }) { Text("Vincular e sincronizar") }
             else TextButton(enabled = !busy && queue?.isEmpty() == true, onClick = onDismiss) { Text("Fechar") }
         },
         dismissButton = { if (queue?.isEmpty() != true) TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancelar") } },
     )
+    MergeQuestion(vm, asker)
 }

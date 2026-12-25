@@ -79,7 +79,7 @@ interface CollectionDao {
     @Query("SELECT * FROM collections") suspend fun all(): List<ProjectCollection>
     @Upsert suspend fun upsert(c: ProjectCollection): Long
     @Delete suspend fun delete(c: ProjectCollection)
-    @Query("UPDATE projects SET collectionId = 0 WHERE collectionId = :id") suspend fun detachProjects(id: Long)
+    @Query("UPDATE projects SET collectionId = 0, collectionOrigin = 0 WHERE collectionId = :id") suspend fun detachProjects(id: Long)
     @Query("DELETE FROM collections") suspend fun clear()
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAll(l: List<ProjectCollection>)
 }
@@ -119,7 +119,7 @@ interface QuoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertAll(l: List<Quote>)
 }
 
-@Database(entities = [Filament::class, FilamentColor::class, Brand::class, ProjectCollection::class, Printer::class, PrintJob::class, Accessory::class, Project::class, Quote::class], version = 8, exportSchema = true)
+@Database(entities = [Filament::class, FilamentColor::class, Brand::class, ProjectCollection::class, Printer::class, PrintJob::class, Accessory::class, Project::class, Quote::class], version = 9, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun filaments(): FilamentDao
@@ -136,7 +136,7 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile private var instance: AppDatabase? = null
         fun get(ctx: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "calc3d.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build().also { instance = it }
         }
     }
@@ -198,5 +198,13 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
 val MIGRATION_7_8 = object : Migration(7, 8) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `quotes` ADD COLUMN `deliveryAt` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** v8 -> v9: quem pôs o projeto na coleção. Os criados pela sincronização ficam como "a confirmar" (-1). */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `projects` ADD COLUMN `collectionOrigin` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("UPDATE `projects` SET `collectionOrigin` = -1 WHERE `tags` = 'makerworld' AND `collectionId` IN (SELECT `id` FROM `collections` WHERE `sourceUrl` <> '')")
     }
 }

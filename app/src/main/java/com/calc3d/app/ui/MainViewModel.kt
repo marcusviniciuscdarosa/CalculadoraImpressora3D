@@ -7,6 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.calc3d.app.data.Accessory
 import com.calc3d.app.data.AppSettings
 import com.calc3d.app.data.Brand
+import com.calc3d.app.data.CollectionOrigin
+import com.calc3d.app.data.CollectionSync
+import com.calc3d.app.data.placedIn
 import com.calc3d.app.data.ColorChange
 import com.calc3d.app.data.clientNotes
 import com.calc3d.app.data.colorChanges
@@ -411,8 +414,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val input = buildInput()
             val versions = withCurrentStored(s.versions, s.selectedVersion, input)
             val p = repo.projectFromInput(base, s.name.trim(), s.description.trim(), s.url.trim(), s.imageUrl, input)
-                .copy(versionsJson = versions.versionsToJson(), selectedVersion = if (versions.isEmpty()) 0 else s.selectedVersion,
-                    collectionId = s.collectionId)
+                .copy(versionsJson = versions.versionsToJson(), selectedVersion = if (versions.isEmpty()) 0 else s.selectedVersion)
+                .placedIn(s.collectionId)
             val id = repo.saveProject(p)
             _calc.update { it.copy(versions = versions) }
             val realId = if (s.projectId != null) s.projectId else id
@@ -691,7 +694,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun deleteCollection(c: ProjectCollection) = viewModelScope.launch { repo.deleteCollection(c); changed() }
     fun setProjectCollection(p: Project, collectionId: Long) = viewModelScope.launch {
-        repo.saveProject(p.copy(collectionId = collectionId)); changed()
+        repo.saveProject(p.placedIn(collectionId)); changed()
         if (calc.value.projectId == p.id) _calc.update { it.copy(collectionId = collectionId) }
     }
 
@@ -707,22 +710,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ).joinToString(" • ")
     }
 
-    private fun mwCollectionId(url: String) = Regex("/collections/(\\d+)").find(url)?.groupValues?.get(1)
+    /** Coleção só do app com o mesmo nome da coleção do MakerWorld; a tela pergunta se mescla ou mantém separadas. */
+    suspend fun sameNameCollection(title: String, url: String): ProjectCollection? =
+        CollectionSync.sameName(repo.db.collections().all(), url, title)
 
     /**
-     * Importa ou sincroniza uma coleção do MakerWorld: vincula à coleção do app (pelo link de origem ou pelo nome),
-     * cria projetos para modelos novos e, se removeMissing e a coleção carregou inteira, tira da coleção
-     * (sem apagar) os projetos que saíram dela no MakerWorld.
+     * Importa ou sincroniza uma coleção do MakerWorld. [into]: coleção do app que recebe os modelos (a aberta no botão
+     * Sincronizar, ou a de mesmo nome quando você escolheu mesclar); sem ela, usa a já vinculada ao link ou cria uma nova.
+     * Cria projetos para modelos novos e, se removeMissing e a coleção carregou inteira, tira da coleção (sem apagar) os
+     * que a própria sincronização tinha posto e saíram dela no MakerWorld. O que você pôs à mão nunca sai.
      */
     suspend fun syncMakerWorldCollection(
         c: com.calc3d.app.util.MwCollection, chosen: List<com.calc3d.app.util.MwCollectionItem>,
-        sourceUrl: String, removeMissing: Boolean,
+        sourceUrl: String, removeMissing: Boolean, into: Long? = null,
     ): SyncResult {
-        val name = c.title.ifBlank { "Coleção MakerWorld" }
-        val srcId = mwCollectionId(sourceUrl)
         val all = repo.db.collections().all()
-        val existing = all.firstOrNull { srcId != null && mwCollectionId(it.sourceUrl) == srcId }
-            ?: all.firstOrNull { it.sourceUrl.isBlank() && ColorNames.normalize(it.description) == ColorNames.normalize(name) }
+        val existing = all.firstOrNull { it.id == into } ?: CollectionSync.linked(all, sourceUrl)
+        val name = existing?.description ?: c.title.ifBlank { "Coleção MakerWorld" }
         val colId = if (existing != null) {
             repo.saveCollection(existing.copy(sourceUrl = sourceUrl.ifBlank { existing.sourceUrl }, lastSyncAt = System.currentTimeMillis()))
             existing.id
@@ -734,19 +738,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val p = byModel[item.modelId]
             when {
                 p == null -> { repo.saveProject(Project(name = item.title.ifBlank { "Modelo ${item.modelId}" }, imageUrl = item.cover,
-                    makerWorldUrl = item.url, collectionId = colId, tags = "makerworld")); created++ }
-                p.collectionId == colId -> if (p.imageUrl.isBlank() && item.cover.isNotBlank()) repo.saveProject(p.copy(imageUrl = item.cover))
-                p.collectionId == 0L -> { repo.saveProject(p.copy(collectionId = colId, imageUrl = p.imageUrl.ifBlank { item.cover })); linked++ }
+                    makerWorldUrl = item.url, collectionId = colId, collectionOrigin = CollectionOrigin.SYNC, tags = "makerworld")); created++ }
+                p.collectionId == colId -> {
+                    val seen = p.copy(imageUrl = p.imageUrl.ifBlank { item.cover }, collectionOrigin =
+                        if (p.collectionOrigin == CollectionOrigin.UNKNOWN) CollectionOrigin.SYNC else p.collectionOrigin)
+                    if (seen != p) repo.saveProject(seen)
+                }
+                p.collectionId == 0L -> { repo.saveProject(p.copy(collectionId = colId, collectionOrigin = CollectionOrigin.SYNC, imageUrl = p.imageUrl.ifBlank { item.cover })); linked++ }
                 else -> elsewhere++
             }
         }
         // removidos no MakerWorld: só com a coleção completa, para não tirar nada por engano
         if (removeMissing && c.items.isNotEmpty() && (c.total == 0 || c.items.size >= c.total)) {
             val ids = c.items.map { it.modelId }.toSet()
-            projects.filter { it.collectionId == colId }.forEach { p ->
-                val mid = com.calc3d.app.util.makerWorldModelId(p.makerWorldUrl)
-                if (mid != null && mid !in ids) { repo.saveProject(p.copy(collectionId = 0)); removed++ }
-            }
+            CollectionSync.leaving(projects, colId, ids).forEach { repo.saveProject(it.placedIn(0)); removed++ }
         }
         changed()
         return SyncResult(colId, name, created, linked, removed, elsewhere, existing == null)
@@ -754,8 +759,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Importação manual (diálogo): só adiciona, não remove. */
     fun importMakerWorldCollection(c: com.calc3d.app.util.MwCollection, chosen: List<com.calc3d.app.util.MwCollectionItem>,
-                                   sourceUrl: String = "", onDone: (Long) -> Unit = {}) = viewModelScope.launch {
-        val r = syncMakerWorldCollection(c, chosen, sourceUrl, removeMissing = false)
+                                   sourceUrl: String = "", into: Long? = null, onDone: (Long) -> Unit = {}) = viewModelScope.launch {
+        val r = syncMakerWorldCollection(c, chosen, sourceUrl, removeMissing = false, into = into)
         toast(r.summary); onDone(r.collectionId)
     }
 

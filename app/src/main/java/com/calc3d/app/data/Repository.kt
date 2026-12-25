@@ -18,7 +18,8 @@ import java.util.zip.ZipFile
 @Serializable
 data class BackupFile(
     val app: String = "calc3d",
-    val version: Int = 1,
+    /** 2 = projetos guardam quem os pôs na coleção. */
+    val version: Int = 2,
     val exportedAt: Long = System.currentTimeMillis(),
     val settings: AppSettings = AppSettings(),
     val filaments: List<Filament> = emptyList(),
@@ -425,11 +426,18 @@ class Repository(private val ctx: Context) {
             "Escolha o arquivo calc3d-backup.json.")
     }
 
+    /** Backup de antes da versão 2: completa a origem dos projetos nas coleções. */
+    private fun upgraded(b: BackupFile): BackupFile {
+        if (b.version >= 2) return b
+        val linked = b.collections.filter { it.sourceUrl.isNotBlank() }.map { it.id }.toSet()
+        return b.copy(projects = b.projects.map { CollectionSync.withLegacyOrigin(it, linked) })
+    }
+
     private fun readBackup(uri: Uri): BackupFile {
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: error("Não foi possível ler o arquivo")
         val name = runCatching { com.calc3d.app.util.ThreeMfImporter.displayName(ctx, uri) }.getOrDefault("arquivo")
-        return parseBackup(bytes, name)
+        return upgraded(parseBackup(bytes, name))
     }
 
     /**
@@ -457,9 +465,9 @@ class Repository(private val ctx: Context) {
             val newA = b.accessories.filter { aKeys.add(key(it.name)) || run { skipped++; false } }
             newA.forEach { db.accessories().upsert(it.copy(id = 0)) }
 
-            val localCol = db.collections().all().associateBy { key(it.description) }.toMutableMap()
+            val localCol = db.collections().all()
             val colMap = b.collections.associate { c ->
-                c.id to (localCol[key(c.description)]?.id ?: db.collections().upsert(c.copy(id = 0)).also { id -> localCol[key(c.description)] = c.copy(id = id) })
+                c.id to (CollectionSync.matching(localCol, c)?.id ?: db.collections().upsert(c.copy(id = 0)))
             }
             val localPr = db.printers().all().associateBy { key(it.name) }.toMutableMap()
             val prMap = b.printers.associate { p ->

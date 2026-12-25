@@ -106,6 +106,8 @@ data class Project(
     @ColumnInfo(defaultValue = "0") val selectedVersion: Long = 0,
     /** Coleção a que o item pertence (0 = nenhuma). */
     @ColumnInfo(defaultValue = "0") val collectionId: Long = 0,
+    /** Quem pôs o item na coleção (CollectionOrigin): você ou a sincronização com o MakerWorld. */
+    @ColumnInfo(defaultValue = "0") val collectionOrigin: Int = CollectionOrigin.MANUAL,
 ) {
     fun input(): CalcInput? = inputJson.takeIf { it.isNotBlank() }?.let {
         runCatching { AppJson.decodeFromString<CalcInput>(it) }.getOrNull()
